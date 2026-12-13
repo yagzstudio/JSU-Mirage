@@ -1,0 +1,19 @@
+* text=auto
+
+# Windows kaynak dosyalari CRLF ile derlenmeli
+*.cpp  text eol=crlf
+*.hpp  text eol=crlf
+*.h    text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Dokumantasyon ve varliklar
+*.md   text eol=lf
+*.svg  text eol=lf
+.gitignore  text eol=lf
+LICENSE     text eol=lf
+*.bmp  binary
+*.png  binary
+*.jpg  binary
+*.exe  binary
+*.dll  binary

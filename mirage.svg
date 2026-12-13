@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <defs>
+    
+    <radialGradient id="bgGlow" cx="50%" cy="44%" r="52%">
+      <stop offset="0%" stop-color="#131B2E" />
+      <stop offset="60%" stop-color="#0D1117" />
+      <stop offset="100%" stop-color="#090C10" />
+    </radialGradient>
+
+    <linearGradient id="leftBlueGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#388BFD" />
+      <stop offset="50%" stop-color="#1F6FEB" />
+      <stop offset="100%" stop-color="#1158C7" />
+    </linearGradient>
+
+    <linearGradient id="prismCyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F5D4" />
+      <stop offset="100%" stop-color="#00BBF9" />
+    </linearGradient>
+
+    <linearGradient id="prismPurpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9D4EDD" />
+      <stop offset="100%" stop-color="#5A189A" />
+    </linearGradient>
+
+    <linearGradient id="prismMixGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00D2FF" />
+      <stop offset="55%" stop-color="#3A86FF" />
+      <stop offset="100%" stop-color="#8338EC" />
+    </linearGradient>
+
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#C9D1D9" />
+    </linearGradient>
+
+    
+    <clipPath id="mirageTopClip">
+      <rect x="120" y="655" width="560" height="33" />
+    </clipPath>
+    <clipPath id="mirageBottomClip">
+      <rect x="120" y="690" width="560" height="45" />
+    </clipPath>
+  </defs>
+
+  
+  <rect width="800" height="800" fill="url(#bgGlow)" />
+
+  
+  <g stroke="#484F58" stroke-width="1.2" fill="none" opacity="0.85">
+    
+    <line x1="215" y1="345" x2="236" y2="345" />
+    
+    <line x1="484" y1="196" x2="502" y2="174" />
+    
+    <line x1="546" y1="316" x2="574" y2="300" />
+    
+    <line x1="494" y1="484" x2="516" y2="506" />
+  </g>
+
+  <g fill="#8B949E" font-family="&#39;Consolas&#39;, &#39;Courier New&#39;, monospace" font-size="13" letter-spacing="1.5">
+    <text x="184" y="349">[+]</text>
+    <text x="506" y="172">[+]</text>
+    <text x="580" y="302">// 01</text>
+    <text x="520" y="514" font-size="11.5">MIR_OPTIC</text>
+  </g>
+
+  
+  <g id="shield-left">
+    
+    <path d="M 390 148 L 228 216 C 231 368 278 468 390 546 L 390 526 C 292 454 250 362 247 228 L 390 168 Z" fill="url(#leftBlueGrad)" />
+    
+    <path d="M 390 174 L 254 232 C 257 358 298 446 390 516 L 390 502 C 309 436 271 354 268 241 L 390 190 Z" fill="#F0F6FC" />
+  </g>
+
+  
+  <g id="shield-right">
+    
+    <polygon points="410,162 496,198 476,222 410,194" fill="url(#prismCyanGrad)" />
+    <polygon points="410,194 476,222 454,254 410,235" fill="url(#prismPurpleGrad)" />
+
+    
+    <polygon points="508,203 572,230 554,244 488,217" fill="#00D2FF" />
+    <polygon points="572,230 568,302 553,312 554,244" fill="#9D4EDD" />
+    <polygon points="488,217 554,244 553,312 466,262" fill="url(#prismMixGrad)" opacity="0.92" />
+
+    
+    <polygon points="410,235 454,254 466,262 410,315" fill="#1F6FEB" opacity="0.75" />
+    <polygon points="466,262 553,312 544,344 484,368" fill="#00BBF9" opacity="0.88" />
+    <polygon points="566,322 556,374 538,386 546,336" fill="#00F5D4" />
+
+    
+    <polygon points="484,368 544,344 522,424 466,432" fill="#3A86FF" opacity="0.9" />
+    <polygon points="552,390 526,446 508,456 534,402" fill="#9D4EDD" />
+    <polygon points="410,418 466,432 452,482 410,506" fill="#00D2FF" opacity="0.85" />
+    <polygon points="466,432 522,424 482,484 452,482" fill="#7B2CBF" opacity="0.92" />
+
+    
+    <polygon points="410,506 452,482 482,484 410,554" fill="url(#prismPurpleGrad)" />
+    <polygon points="410,506 452,482 410,532" fill="#00F5D4" opacity="0.75" />
+  </g>
+
+  
+  <line x1="400" y1="132" x2="400" y2="574" stroke="#F0F6FC" stroke-width="3" stroke-linecap="round" />
+  <line x1="400" y1="132" x2="400" y2="574" stroke="#00D2FF" stroke-width="7" stroke-linecap="round" opacity="0.22" />
+
+  
+  <g id="center-monogram">
+    
+    <path d="M 318 282 L 386 324 L 386 340 L 331 306 L 331 404 L 354 418 L 354 346 L 367 354 L 367 440 L 318 411 Z" fill="#F0F6FC" />
+
+    
+    <path d="M 482 290 L 414 332 L 414 348 L 469 314 L 469 412 L 446 426 L 446 354 L 433 362 L 433 448 L 482 419 Z" fill="#F0F6FC" />
+
+    
+    <polygon points="400,322 430,362 400,402 370,362" fill="#0D1117" stroke="#00D2FF" stroke-width="5" />
+    
+    <line x1="373" y1="362" x2="427" y2="362" stroke="#00F5D4" stroke-width="3" />
+    <polygon points="400,334 418,362 400,390 382,362" fill="none" stroke="#F0F6FC" stroke-width="2" opacity="0.8" />
+  </g>
+
+  
+  <g id="typography">
+    
+    <text x="404" y="632" text-anchor="middle" fill="#E6EDF3" font-family="&#39;Segoe UI&#39;, &#39;Arial&#39;, sans-serif" font-weight="600" font-size="24" letter-spacing="18">JSU</text>
+
+    
+    <g clip-path="url(#mirageTopClip)">
+      <text x="404" y="712" text-anchor="middle" fill="url(#textGrad)" font-family="&#39;Segoe UI&#39;, &#39;Arial Black&#39;, sans-serif" font-weight="900" font-size="56" letter-spacing="14">MIRAGE</text>
+    </g>
+
+    
+    <g clip-path="url(#mirageBottomClip)">
+      <text x="408" y="712" text-anchor="middle" fill="url(#textGrad)" font-family="&#39;Segoe UI&#39;, &#39;Arial Black&#39;, sans-serif" font-weight="900" font-size="56" letter-spacing="14">MIRAGE</text>
+      
+      <polygon points="438,694 447,708 429,708" fill="#00D2FF" opacity="0.85" />
+    </g>
+
+    
+    <line x1="210" y1="689" x2="595" y2="689" stroke="#00D2FF" stroke-width="1.2" opacity="0.55" />
+  </g>
+</svg>

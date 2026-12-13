@@ -1,0 +1,78 @@
+# ---------------------------------------------------------------------------
+# JSU-MIRAGE - Derleme ciktilari ve gecici dosyalar
+# ---------------------------------------------------------------------------
+build/
+out/
+bin/
+obj/
+
+# Windows ikilileri (kaynak depoda ikili dosya tutulmaz)
+*.exe
+*.dll
+*.sys
+*.drv
+*.ocx
+*.cpl
+*.scr
+
+# Nesne / linker / sembol dosyalari
+*.o
+*.obj
+*.a
+*.lib
+*.exp
+*.res
+*.pdb
+*.ilk
+*.map
+*.idb
+*.gcno
+*.gcda
+
+# ---------------------------------------------------------------------------
+# Gelistirme ortami
+# ---------------------------------------------------------------------------
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+# ---------------------------------------------------------------------------
+# Isletim sistemi / gecici dosyalar
+# ---------------------------------------------------------------------------
+Thumbs.db
+desktop.ini
+ehthumbs.db
+.DS_Store
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# ---------------------------------------------------------------------------
+# Kullaniciya ozel varliklar
+#   assets/decoy.bmp  -> kisisel ekran goruntusu olabilir, repoya girmez.
+#   Kendi dekont/BMP dosyanizi assets/ icine koyun.
+# ---------------------------------------------------------------------------
+assets/*.bmp
+assets/*.png
+assets/*.jpg
+
+# ---------------------------------------------------------------------------
+# Guvenlik: depoya asla girmemesi gereken sistem ikilileri / arsivler
+# ---------------------------------------------------------------------------
+cmd.exe
+powershell.exe
+pwsh.exe
+certutil.exe
+*.msi
+*.zip
+*.7z
+*.rar
