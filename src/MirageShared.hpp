@@ -223,7 +223,7 @@ public:
                 InterlockedExchange(
                     &view_->activeFlags,
                     FLAG_SPOOF_GDI | FLAG_SPOOF_DXGI | FLAG_SPOOF_WINDOW |
-                    FLAG_SHIELD_INPUT | FLAG_LIVE_CLOCK_HUD | FLAG_STEALTH_CLOAK);
+                    FLAG_SHIELD_INPUT | FLAG_STEALTH_CLOAK);
                 safeCopyW(view_->fakeWindowTitle, 128, L"Visual Studio Code - Ders_Notlari.cpp");
 
                 // Tum alanlar yazildiktan sonra magic yayinla (release barrier)

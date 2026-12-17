@@ -76,3 +76,8 @@ certutil.exe
 *.zip
 *.7z
 *.rar
+
+# Calisma zamani / gecici ciktilar (build.bat ciktilari, yedekler)
+src/Basarili
+src/Bilgi
+src/backup*/

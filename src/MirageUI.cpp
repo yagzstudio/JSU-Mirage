@@ -1,4 +1,4 @@
-// JSU-MIRAGE v3.1 - Ghost Armor Control Center, Watchdog Injector & Live Window Cloner
+// JSU-MIRAGE v3.1 - Windows Desktop Control Utility, Watchdog Injector & Live Window Cloner
 //
 // Derleme (TDM-GCC / MinGW-w64):
 //   g++.exe MirageUI.cpp -o ..\build\MirageUI.exe -std=c++17 -O2 -DUNICODE -D_UNICODE -static -municode -mwindows -lgdi32 -luser32 -lshell32 -ladvapi32 -lcomdlg32 -static-libgcc
@@ -9,8 +9,10 @@
 #include <commdlg.h>
 #include <cstring>
 #include <cwchar>
+#include <cstdint>
 
 #include <algorithm>
+#include <array>
 #include <cwctype>
 #include <filesystem>
 #include <string>
@@ -31,6 +33,7 @@ constexpr UINT_PTR TIMER_WATCHDOG_ID  = 2;
 constexpr int HOTKEY_ILLUSION_ID = 9101; // Ctrl+Alt+L
 constexpr int HOTKEY_STEALTH_ID  = 9102; // Ctrl+Alt+H
 
+// Kontrol Kimlikleri (Mevcut komut ve mesaj akisiyla %100 uyumlu)
 constexpr int IDC_BTN_ILLUSION    = 1101;
 constexpr int IDC_BTN_INJECT      = 1102;
 constexpr int IDC_BTN_GDI         = 1103;
@@ -48,6 +51,11 @@ constexpr int IDC_COMBO_WINDOWS   = 1204;
 constexpr int IDC_BTN_REFRESH_WND = 1205;
 constexpr int IDC_EDIT_LOG        = 1206;
 
+// Cercevesiz Pencere Baslik Kontrolleri
+constexpr int IDC_WIN_TRAY        = 1301;
+constexpr int IDC_WIN_MIN         = 1302;
+constexpr int IDC_WIN_CLOSE       = 1303;
+
 constexpr int IDM_TRAY_SHOW       = 2101;
 constexpr int IDM_TRAY_TOGGLE     = 2102;
 constexpr int IDM_TRAY_EXIT       = 2103;
@@ -55,19 +63,34 @@ constexpr int IDM_TRAY_EXIT       = 2103;
 constexpr wchar_t MIRAGE_WND_CLASS[]  = L"JSU_MIRAGE_WND_V3";
 constexpr wchar_t MIRAGE_MUTEX_NAME[] = L"Global\\JSU_MIRAGE_V3_SINGLE_INSTANCE";
 
-// mirage.svg Prizma Renk Paleti
-constexpr COLORREF CLR_BG         = RGB(11, 14, 20);
-constexpr COLORREF CLR_SURFACE    = RGB(20, 25, 34);
-constexpr COLORREF CLR_BORDER     = RGB(45, 55, 72);
-constexpr COLORREF CLR_TEXT       = RGB(235, 242, 250);
-constexpr COLORREF CLR_MUTED      = RGB(136, 148, 166);
-constexpr COLORREF CLR_CYAN       = RGB(0, 210, 255);
-constexpr COLORREF CLR_CYAN_DN    = RGB(0, 165, 205);
-constexpr COLORREF CLR_PURPLE     = RGB(157, 78, 221);
-constexpr COLORREF CLR_PURPLE_DN  = RGB(125, 55, 185);
-constexpr COLORREF CLR_EMERALD    = RGB(16, 185, 129);
-constexpr COLORREF CLR_BTN_SEC    = RGB(28, 35, 48);
-constexpr COLORREF CLR_BTN_SEC_DN = RGB(42, 52, 70);
+// ============================================================================
+// Kısıtlı Tasarım Sistemi (Linear / Raycast / Yerel Windows Estetiği)
+// ============================================================================
+namespace theme {
+    constexpr COLORREF BG_ROOT          = RGB(17, 18, 21);    // #111215 Derin grafit ana zemin
+    constexpr COLORREF BG_SURFACE       = RGB(24, 26, 31);    // #181A1F Birincil yüzey
+    constexpr COLORREF BG_HOVER         = RGB(31, 34, 40);    // #1F2228 Üzerine gelme tonu
+    constexpr COLORREF BG_PRESSED       = RGB(20, 22, 26);    // #14161A Basılı ton
+    constexpr COLORREF BG_WELL          = RGB(13, 14, 17);    // #0D0E11 Gömülü girdi/günlük alanı
+
+    constexpr COLORREF BORDER_SUBTLE    = RGB(42, 45, 53);    // #2A2D35 İnce yapısal çizgi
+    constexpr COLORREF BORDER_STRONG    = RGB(64, 69, 80);    // #404550 Etkileşim kenarlığı
+
+    constexpr COLORREF TEXT_PRIMARY     = RGB(237, 239, 243); // #EDEFF3 Yumuşak beyaz
+    constexpr COLORREF TEXT_SECONDARY   = RGB(148, 155, 168); // #949BA8 Nötr gri
+    constexpr COLORREF TEXT_MUTED       = RGB(102, 109, 122); // #666D7A İkincil meta veri
+
+    constexpr COLORREF ACCENT           = RGB(82, 139, 224);  // #528BE0 Tek mat çelik mavisi vurgu
+    constexpr COLORREF ACCENT_HOVER     = RGB(98, 152, 232);  // #6298E8 Vurgu hover
+    constexpr COLORREF ACCENT_PRESSED   = RGB(67, 120, 198);  // #4378C6 Vurgu basılı
+    constexpr COLORREF ACCENT_SUBTLE    = RGB(27, 36, 51);    // #1B2433 Aktif durum hafif yüzey tonu
+    constexpr COLORREF ACCENT_BORDER    = RGB(62, 99, 156);   // #3E639C Aktif kenarlık
+
+    constexpr COLORREF STATUS_ACTIVE    = RGB(74, 174, 124);  // #4AAE7C Sade durum noktası
+    constexpr COLORREF DANGER_HOVER     = RGB(196, 77, 86);   // #C44D56 Kapatma düğmesi hover
+    constexpr COLORREF TRACK_OFF        = RGB(46, 50, 60);    // #2E323C Kapalı anahtar kanalı
+    constexpr COLORREF THUMB_COLOR      = RGB(237, 239, 243); // #EDEFF3 Anahtar düğmesi
+}
 
 struct MutexGuard {
     HANDLE handle = nullptr;
@@ -105,7 +128,6 @@ void enableDpiAwareness() {
     auto pSetDpiCtx = reinterpret_cast<SetDpiCtxFn>(
         GetProcAddress(hUser32, "SetProcessDpiAwarenessContext"));
     if (pSetDpiCtx) {
-        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
         if (pSetDpiCtx(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4)))) {
             return;
         }
@@ -138,6 +160,9 @@ int getWindowDpi(HWND hwnd) {
     return dpi > 0 ? dpi : 96;
 }
 
+// ============================================================================
+// Başlangıç Kilitleri (Admin -> SeDebugPrivilege -> Single-Instance Mutex)
+// ============================================================================
 bool isRunningAsAdmin() {
     BOOL isAdmin = FALSE;
     SID_IDENTIFIER_AUTHORITY ntAuthority = SECURITY_NT_AUTHORITY;
@@ -210,6 +235,9 @@ void showAndRestoreWindow(HWND hwnd) {
     SetForegroundWindow(hwnd);
 }
 
+// ============================================================================
+// Atomik Shared Memory Bayrak İşlemleri
+// ============================================================================
 inline void atomicXorFlags(volatile LONG* target, LONG mask) {
     LONG oldVal, newVal;
     do {
@@ -235,9 +263,48 @@ inline void atomicAndFlags(volatile LONG* target, LONG mask) {
 }
 
 // ============================================================================
-// mirage.svg Kalkan & Kirilan Prizma Logosunu Native HICON Olarak Uretir
+// Yerel Windows Pencere Çerçevesi ve Koyu Tema Uyumu
 // ============================================================================
-HICON createMiragePrismIcon(int size) {
+void configureNativeWindowChrome(HWND hwnd) {
+    HMODULE hDwm = LoadLibraryW(L"dwmapi.dll");
+    if (hDwm) {
+        using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        auto pSetAttr = reinterpret_cast<DwmSetAttrFn>(
+            GetProcAddress(hDwm, "DwmSetWindowAttribute"));
+        if (pSetAttr) {
+            BOOL dark = TRUE;
+            if (FAILED(pSetAttr(hwnd, 20, &dark, sizeof(dark)))) {
+                pSetAttr(hwnd, 19, &dark, sizeof(dark));
+            }
+            // DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND (2)
+            DWORD cornerPref = 2;
+            pSetAttr(hwnd, 33, &cornerPref, sizeof(cornerPref));
+            // DWMWA_BORDER_COLOR (34) = Ince grafit cerceve hatti
+            COLORREF borderClr = theme::BORDER_SUBTLE;
+            pSetAttr(hwnd, 34, &borderClr, sizeof(borderClr));
+        }
+        FreeLibrary(hDwm);
+    }
+}
+
+void applyDarkThemeToChildControl(HWND child, const wchar_t* themeClass) {
+    if (!child || !themeClass) return;
+    HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
+    if (hUx) {
+        using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
+        auto pSetTheme = reinterpret_cast<SetWindowThemeFn>(
+            GetProcAddress(hUx, "SetWindowTheme"));
+        if (pSetTheme) {
+            pSetTheme(child, themeClass, nullptr);
+        }
+        FreeLibrary(hUx);
+    }
+}
+
+// ============================================================================
+// Sistem Tepsisi ve Pencere İkonu Üretici (Sade Geometrik Prizma Kalkanı)
+// ============================================================================
+HICON createMirageAppIcon(int size) {
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = size;
@@ -264,39 +331,30 @@ HICON createMiragePrismIcon(int size) {
     auto S = [&](int v) { return MulDiv(v, size, 64); };
 
     POINT leftShield[4] = {
-        {S(31), S(8)}, {S(12), S(15)}, {S(16), S(42)}, {S(31), S(56)}
+        {S(31), S(8)}, {S(12), S(16)}, {S(16), S(43)}, {S(31), S(56)}
     };
-    HBRUSH brBlue   = CreateSolidBrush(RGB(31, 111, 235));
-    HBRUSH brCyan   = CreateSolidBrush(RGB(0, 210, 255));
-    HBRUSH brPurple = CreateSolidBrush(RGB(157, 78, 221));
-    HPEN penCyan    = CreatePen(PS_SOLID, std::max<int>(1, S(2)), RGB(0, 210, 255));
-    HPEN penWhite   = CreatePen(PS_SOLID, std::max<int>(2, S(3)), RGB(240, 246, 252));
+    POINT rightShield[4] = {
+        {S(33), S(8)}, {S(52), S(16)}, {S(48), S(43)}, {S(33), S(56)}
+    };
 
-    HGDIOBJ oldBr  = SelectObject(hdc, brBlue);
-    HGDIOBJ oldPen = SelectObject(hdc, penCyan);
+    HBRUSH brSlate  = CreateSolidBrush(RGB(34, 42, 56));
+    HBRUSH brAccent = CreateSolidBrush(theme::ACCENT);
+    HPEN penBorder  = CreatePen(PS_SOLID, (std::max)(1, S(2)), RGB(122, 168, 236));
+    HPEN penMonogram = CreatePen(PS_SOLID, (std::max)(2, S(3)), theme::TEXT_PRIMARY);
+
+    HGDIOBJ oldBr  = SelectObject(hdc, brSlate);
+    HGDIOBJ oldPen = SelectObject(hdc, penBorder);
     Polygon(hdc, leftShield, 4);
 
-    POINT rightPrismTop[4] = {
-        {S(33), S(9)}, {S(52), S(16)}, {S(49), S(32)}, {S(33), S(30)}
-    };
-    SelectObject(hdc, brCyan);
-    Polygon(hdc, rightPrismTop, 4);
+    SelectObject(hdc, brAccent);
+    Polygon(hdc, rightShield, 4);
 
-    POINT rightPrismBot[4] = {
-        {S(33), S(30)}, {S(50), S(34)}, {S(46), S(45)}, {S(33), S(55)}
-    };
-    SelectObject(hdc, brPurple);
-    Polygon(hdc, rightPrismBot, 4);
-
-    SelectObject(hdc, penWhite);
+    SelectObject(hdc, penMonogram);
     MoveToEx(hdc, S(21), S(40), nullptr);
-    LineTo(hdc, S(21), S(23));
-    LineTo(hdc, S(32), S(32));
-    LineTo(hdc, S(43), S(23));
+    LineTo(hdc, S(21), S(24));
+    LineTo(hdc, S(32), S(33));
+    LineTo(hdc, S(43), S(24));
     LineTo(hdc, S(43), S(40));
-
-    MoveToEx(hdc, S(32), S(6), nullptr);
-    LineTo(hdc, S(32), S(58));
 
     GdiFlush();
 
@@ -320,18 +378,17 @@ HICON createMiragePrismIcon(int size) {
 
     if (hMask) DeleteObject(hMask);
     DeleteObject(hColor);
-    DeleteObject(brBlue);
-    DeleteObject(brCyan);
-    DeleteObject(brPurple);
-    DeleteObject(penCyan);
-    DeleteObject(penWhite);
+    DeleteObject(brSlate);
+    DeleteObject(brAccent);
+    DeleteObject(penBorder);
+    DeleteObject(penMonogram);
     DeleteDC(hdc);
 
     return hIcon ? hIcon : LoadIconW(nullptr, IDI_SHIELD);
 }
 
 // ============================================================================
-// WOW64 / Enjeksiyon & Tahliye Yardimcilari
+// WOW64 Çapraz Enjeksiyon & Güvenli DLL Tahliye Motoru (Backend — Korunmuş)
 // ============================================================================
 bool isProcess32Bit(HANDLE hProcess) {
     SYSTEM_INFO si{};
@@ -378,7 +435,6 @@ LPTHREAD_START_ROUTINE resolveRemoteKernel32Proc(HANDLE hProcess, bool targetIs3
         return hK32 ? reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hK32, procName)) : nullptr;
     }
 
-    // 32-bit host, 64-bit hedefe dogrudan WOW64 disi enjeksiyon yapamaz
     if (hostIs32Bit && !targetIs32Bit) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return nullptr;
@@ -468,13 +524,13 @@ bool injectDllIntoPid(DWORD pid, const fs::path& baseDir, mirage::SharedBridge& 
                       std::unordered_map<DWORD, DWORD>& loggedErrors,
                       bool verboseErrors) {
     if (injectedPids.find(pid) != injectedPids.end()) {
-        return true; // PEB unlink sonrasi tekrar enjeksiyonu onler
+        return true;
     }
 
     auto logPidError = [&](const wchar_t* stage, DWORD errCode) {
         auto it = loggedErrors.find(pid);
         if (!verboseErrors && it != loggedErrors.end() && it->second == errCode) {
-            return; // Watchdog dongusunde ayni hata icin log spam'ini onle
+            return;
         }
         loggedErrors[pid] = errCode;
         wchar_t msg[320]{};
@@ -558,7 +614,6 @@ bool injectDllIntoPid(DWORD pid, const fs::path& baseDir, mirage::SharedBridge& 
         DWORD err = (waitRes == WAIT_TIMEOUT) ? ERROR_TIMEOUT : GetLastError();
         logPidError(L"WaitForSingleObject(LoadLibraryW)", err);
         CloseHandle(hThread);
-        // Zaman asiminda uzak thread hala remoteBuf okuyabilecegi icin VirtualFreeEx cagrilmaz
         CloseHandle(hProc);
         return false;
     }
@@ -575,7 +630,6 @@ bool injectDllIntoPid(DWORD pid, const fs::path& baseDir, mirage::SharedBridge& 
         return false;
     }
 
-    // 64-bit HMODULE alt 32-bitinin teorik olarak 0 olma ihtimaline karsi modulu de dogrula
     uintptr_t loadedBase = findRemoteModuleBase(pid, dllNameLower);
     if (exitCode == 0 && loadedBase == 0) {
         logPidError(L"Uzak LoadLibraryW 0 dondu (DLL yuklenemedi)", ERROR_MOD_NOT_FOUND);
@@ -587,7 +641,6 @@ bool injectDllIntoPid(DWORD pid, const fs::path& baseDir, mirage::SharedBridge& 
     if (loadedBase != 0) {
         injectedModules[pid] = loadedBase;
     } else if (target32 && exitCode != 0) {
-        // 32-bit hedefte exitCode tam HMODULE degeridir (PEB unlink edilse bile saklanir)
         injectedModules[pid] = static_cast<uintptr_t>(exitCode);
     }
     loggedErrors.erase(pid);
@@ -608,7 +661,7 @@ bool ejectDllFromPid(DWORD pid, uintptr_t cachedBase, const fs::path& baseDir, m
                                FALSE, pid);
     if (!hProc) {
         DWORD err = GetLastError();
-        if (err == ERROR_INVALID_PARAMETER) return true; // Surec zaten kapanmis
+        if (err == ERROR_INVALID_PARAMETER) return true;
         wchar_t msg[256]{};
         _snwprintf(msg, 255, L"PID %lu | Tahliye OpenProcess basarisiz (GetLastError=%lu)",
                    static_cast<unsigned long>(pid), static_cast<unsigned long>(err));
@@ -686,56 +739,132 @@ bool ejectDllFromPid(DWORD pid, uintptr_t cachedBase, const fs::path& baseDir, m
     return ok;
 }
 
-void enableDarkTitleBar(HWND hwnd) {
-    HMODULE hDwm = LoadLibraryW(L"dwmapi.dll");
-    if (!hDwm) return;
-    using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-    auto fn = reinterpret_cast<DwmSetAttrFn>(GetProcAddress(hDwm, "DwmSetWindowAttribute"));
-    if (fn) {
-        BOOL dark = TRUE;
-        if (FAILED(fn(hwnd, 20, &dark, sizeof(dark)))) {
-            fn(hwnd, 19, &dark, sizeof(dark));
-        }
-    }
-    FreeLibrary(hDwm);
-}
+// ============================================================================
+// Çift Tamponlu GDI Yüzeyi ve Arayüz Durum Modeli
+// ============================================================================
+struct BackBuffer {
+    HDC memDc = nullptr;
+    HBITMAP hBmp = nullptr;
+    HGDIOBJ oldBmp = nullptr;
+    int width = 0;
+    int height = 0;
 
-// ============================================================================
-// GUI Durumu ve Kontroller
-// ============================================================================
+    void destroy() {
+        if (memDc) {
+            if (oldBmp) SelectObject(memDc, oldBmp);
+            if (hBmp) DeleteObject(hBmp);
+            DeleteDC(memDc);
+        }
+        memDc = nullptr;
+        hBmp = nullptr;
+        oldBmp = nullptr;
+        width = 0;
+        height = 0;
+    }
+
+    bool ensureSize(HDC refDc, int w, int h) {
+        if (w <= 0 || h <= 0) return false;
+        if (memDc && hBmp && width == w && height == h) return true;
+        destroy();
+
+        memDc = CreateCompatibleDC(refDc);
+        hBmp = CreateCompatibleBitmap(refDc, w, h);
+        if (!memDc || !hBmp) {
+            destroy();
+            return false;
+        }
+        oldBmp = SelectObject(memDc, hBmp);
+        width = w;
+        height = h;
+        return true;
+    }
+
+    ~BackBuffer() { destroy(); }
+};
+
 struct WindowChoice {
     HWND hwnd;
     std::wstring title;
 };
 
+enum class ControlKind {
+    TitlebarButton,
+    HeroCardToggle,
+    SecondaryButton,
+    ModuleToggle
+};
+
+struct UiControl {
+    int id = 0;
+    ControlKind kind = ControlKind::SecondaryButton;
+    RECT bounds{};
+    RECT actionRect{};      // Hero karti icindeki birincil aksiyon dugmesi alani
+    uint32_t flagBit = 0;
+    std::wstring label;
+    std::wstring description;
+};
+
+struct TelemetrySnapshot {
+    LONG activeFlags = -1;
+    LONG attachedPids = -1;
+    LONG gdiFrames = -1;
+    LONG dxgiFrames = -1;
+    LONG maskedQueries = -1;
+    LONG absorbedCmds = -1;
+    LONG cloakedScans = -1;
+    std::wstring bmpPath;
+
+    bool operator!=(const TelemetrySnapshot& o) const {
+        return activeFlags != o.activeFlags ||
+               attachedPids != o.attachedPids ||
+               gdiFrames != o.gdiFrames ||
+               dxgiFrames != o.dxgiFrames ||
+               maskedQueries != o.maskedQueries ||
+               absorbedCmds != o.absorbedCmds ||
+               cloakedScans != o.cloakedScans ||
+               bmpPath != o.bmpPath;
+    }
+};
+
 struct MirageGui {
     HWND hwnd          = nullptr;
-    HWND btnIllusion   = nullptr;
-    HWND btnInject     = nullptr;
-    HWND btnGdi        = nullptr;
-    HWND btnDxgi       = nullptr;
-    HWND btnWin        = nullptr;
-    HWND btnInput      = nullptr;
-    HWND btnClone      = nullptr;
-    HWND btnArmor      = nullptr;
-    HWND btnTray       = nullptr;
-
     HWND editTitle     = nullptr;
-    HWND btnSetTitle   = nullptr;
-    HWND btnPickBmp    = nullptr;
     HWND comboWindows  = nullptr;
-    HWND btnRefreshWnd = nullptr;
     HWND editLog       = nullptr;
 
-    HBRUSH brBg      = nullptr;
-    HBRUSH brSurface = nullptr;
-    HFONT fntTitle   = nullptr;
-    HFONT fntSub     = nullptr;
-    HFONT fntBtnMain = nullptr;
-    HFONT fntBtnSm   = nullptr;
-    HFONT fntStat    = nullptr;
-    HFONT fntLog     = nullptr;
-    HICON hAppIcon   = nullptr;
+    HBRUSH brWellBg    = nullptr;
+    HFONT fntAppTitle  = nullptr;
+    HFONT fntSection   = nullptr;
+    HFONT fntHeroTitle = nullptr;
+    HFONT fntBodyBold  = nullptr;
+    HFONT fntBody      = nullptr;
+    HFONT fntCaption   = nullptr;
+    HFONT fntMetricVal = nullptr;
+    HFONT fntInput     = nullptr;
+    HFONT fntMono      = nullptr;
+    HICON hAppIcon     = nullptr;
+
+    BackBuffer buffer{};
+    std::vector<UiControl> controls;
+    int hoveredId = 0;
+    int pressedId = 0;
+    int focusedId = 0;
+
+    // Bölüm ve gömülü kontrol yerleşim dikdörtgenleri
+    int titlebarHeight = 44;
+    RECT rcModulesHeader{};
+    RECT rcConfigDivider{};
+    RECT rcConfigHeader{};
+    RECT rcLabelTitle{};
+    RECT rcLabelClone{};
+    RECT rcTitleWell{};
+    RECT rcComboWell{};
+    RECT rcTelemetryDivider{};
+    RECT rcTelemetryHeader{};
+    RECT rcTelemetryStrip{};
+    RECT rcLogWell{};
+
+    TelemetrySnapshot lastSnapshot{};
 
     NOTIFYICONDATAW nid{};
     bool trayAdded = false;
@@ -750,7 +879,7 @@ struct MirageGui {
     std::unordered_map<DWORD, DWORD> loggedErrors;
 
     std::unordered_set<std::wstring> targetExes = {
-L"client32.exe", L"runplugin.exe",
+        L"client32.exe", L"runplugin.exe",
         L"veyon-worker.exe", L"veyon-server.exe",
         L"student.exe", L"tvnserver.exe", L"winvnc.exe",
         L"dummyagent.exe", L"dummyagent32.exe",
@@ -762,26 +891,35 @@ L"client32.exe", L"runplugin.exe",
 };
 
 void destroyFonts(MirageGui& ui) {
-    if (ui.fntTitle)   { DeleteObject(ui.fntTitle);   ui.fntTitle   = nullptr; }
-    if (ui.fntSub)     { DeleteObject(ui.fntSub);     ui.fntSub     = nullptr; }
-    if (ui.fntBtnMain) { DeleteObject(ui.fntBtnMain); ui.fntBtnMain = nullptr; }
-    if (ui.fntBtnSm)   { DeleteObject(ui.fntBtnSm);   ui.fntBtnSm   = nullptr; }
-    if (ui.fntStat)    { DeleteObject(ui.fntStat);    ui.fntStat    = nullptr; }
-    if (ui.fntLog)     { DeleteObject(ui.fntLog);     ui.fntLog     = nullptr; }
+    auto del = [](HFONT& f) {
+        if (f) { DeleteObject(f); f = nullptr; }
+    };
+    del(ui.fntAppTitle);
+    del(ui.fntSection);
+    del(ui.fntHeroTitle);
+    del(ui.fntBodyBold);
+    del(ui.fntBody);
+    del(ui.fntCaption);
+    del(ui.fntMetricVal);
+    del(ui.fntInput);
+    del(ui.fntMono);
 }
 
 void createFontsForDpi(MirageGui& ui) {
     destroyFonts(ui);
-    ui.fntTitle   = CreateFontW(-ui.S(20), 0, 0, 0, FW_BOLD,     FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    ui.fntSub     = CreateFontW(-ui.S(11), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    ui.fntBtnMain = CreateFontW(-ui.S(14), 0, 0, 0, FW_BOLD,     FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    ui.fntBtnSm   = CreateFontW(-ui.S(11), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    ui.fntStat    = CreateFontW(-ui.S(19), 0, 0, 0, FW_BOLD,     FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    ui.fntLog     = CreateFontW(-ui.S(12), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+    ui.fntAppTitle  = CreateFontW(-ui.S(14), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntSection   = CreateFontW(-ui.S(13), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntHeroTitle = CreateFontW(-ui.S(15), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntBodyBold  = CreateFontW(-ui.S(12), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntBody      = CreateFontW(-ui.S(12), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntCaption   = CreateFontW(-ui.S(11), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntMetricVal = CreateFontW(-ui.S(17), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntInput     = CreateFontW(-ui.S(12), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    ui.fntMono      = CreateFontW(-ui.S(11), 0, 0, 0, FW_NORMAL,   FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
 
-    if (ui.editTitle)    SendMessageW(ui.editTitle,    WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntBtnSm), TRUE);
-    if (ui.comboWindows) SendMessageW(ui.comboWindows, WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntBtnSm), TRUE);
-    if (ui.editLog)      SendMessageW(ui.editLog,      WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntLog),   TRUE);
+    if (ui.editTitle)    SendMessageW(ui.editTitle,    WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntInput), TRUE);
+    if (ui.comboWindows) SendMessageW(ui.comboWindows, WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntInput), TRUE);
+    if (ui.editLog)      SendMessageW(ui.editLog,      WM_SETFONT, reinterpret_cast<WPARAM>(ui.fntMono),  TRUE);
 }
 
 BOOL CALLBACK EnumOpenWindowsProc(HWND hWnd, LPARAM lParam) {
@@ -808,7 +946,7 @@ void refreshWindowCombo(MirageGui& ui) {
     ui.openWindows.clear();
     SendMessageW(ui.comboWindows, CB_RESETCONTENT, 0, 0);
     SendMessageW(ui.comboWindows, CB_ADDSTRING, 0,
-                 reinterpret_cast<LPARAM>(L"[Klon Kapali - Varsayilan/BMP Ekran]"));
+                 reinterpret_cast<LPARAM>(L"Kapalı (Varsayılan veya özel BMP görüntüsü kullanılır)"));
 
     EnumWindows(EnumOpenWindowsProc, reinterpret_cast<LPARAM>(&ui));
 
@@ -875,7 +1013,6 @@ void scanAndInjectTargets(MirageGui& ui, bool silentIfEmpty) {
     }
     CloseHandle(hSnap);
 
-    // Kapanan eski surec PID'lerini temizle
     for (auto it = ui.injectedPids.begin(); it != ui.injectedPids.end(); ) {
         if (aliveTargets.find(*it) == aliveTargets.end()) {
             ui.injectedModules.erase(*it);
@@ -901,7 +1038,6 @@ void scanAndInjectTargets(MirageGui& ui, bool silentIfEmpty) {
 void ejectAllInjectedDlls(MirageGui& ui) {
     std::unordered_set<DWORD> pidsToEject = ui.injectedPids;
 
-    // Onceki oturumdan kalan canli hedef sureclerdeki yuklu DLL'leri de tespit et
     HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (hSnap != INVALID_HANDLE_VALUE) {
         DWORD selfPid = GetCurrentProcessId();
@@ -936,245 +1072,613 @@ void ejectAllInjectedDlls(MirageGui& ui) {
     ui.loggedErrors.clear();
 }
 
-void drawRoundedBox(HDC hdc, const RECT& rc, int rad, COLORREF fill, COLORREF border) {
-    HBRUSH br = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
+// ============================================================================
+// Yerleşim Motoru (Layout Logic — Çizim Kodundan Ayrıştırılmış)
+// ============================================================================
+void layoutGui(MirageGui& ui, int w, int h) {
+    ui.controls.clear();
+
+    const int margin = ui.S(20);
+    const int contentW = (std::max)(ui.S(520), w - margin * 2);
+    ui.titlebarHeight = ui.S(44);
+
+    // 1. Üst Başlık Çubuğu Pencere Düğmeleri (Sağ üst köşe, yerel Windows boyutları)
+    const int winBtnW = ui.S(38);
+    const int winBtnH = ui.titlebarHeight - ui.S(1);
+    ui.controls.push_back({IDC_WIN_CLOSE, ControlKind::TitlebarButton,
+                           {w - winBtnW, 0, w, winBtnH}, {}, 0, L"", L""});
+    ui.controls.push_back({IDC_WIN_MIN, ControlKind::TitlebarButton,
+                           {w - winBtnW * 2, 0, w - winBtnW, winBtnH}, {}, 0, L"", L""});
+    ui.controls.push_back({IDC_WIN_TRAY, ControlKind::TitlebarButton,
+                           {w - winBtnW * 3, 0, w - winBtnW * 2, winBtnH}, {}, 0, L"", L""});
+
+    // 2. Birincil Ana Kontrol Alanı (Master Protection Card + Hızlı Operasyon Düğmeleri)
+    int y = ui.titlebarHeight + ui.S(16);
+    const int heroH = ui.S(64);
+    const int sideBtnW = ui.S(126);
+    const int gap = ui.S(8);
+    const int heroW = contentW - sideBtnW - gap;
+
+    UiControl heroCtl{};
+    heroCtl.id = IDC_BTN_ILLUSION;
+    heroCtl.kind = ControlKind::HeroCardToggle;
+    heroCtl.bounds = {margin, y, margin + heroW, y + heroH};
+    heroCtl.flagBit = mirage::FLAG_ILLUSION_ACTIVE;
+    const int pillW = ui.S(136);
+    const int pillH = ui.S(32);
+    const int pillPad = ui.S(14);
+    heroCtl.actionRect = {
+        heroCtl.bounds.right - pillPad - pillW,
+        heroCtl.bounds.top + (heroH - pillH) / 2,
+        heroCtl.bounds.right - pillPad,
+        heroCtl.bounds.top + (heroH - pillH) / 2 + pillH
+    };
+    ui.controls.push_back(heroCtl);
+
+    // Sağ tarafta dikey hizalı iki ikincil eylem düğmesi
+    const int subBtnH = (heroH - gap) / 2;
+    const int sideX = margin + heroW + gap;
+    ui.controls.push_back({IDC_BTN_INJECT, ControlKind::SecondaryButton,
+                           {sideX, y, margin + contentW, y + subBtnH}, {}, 0,
+                           L"Süreçleri Tara", L""});
+    ui.controls.push_back({IDC_BTN_TRAY, ControlKind::SecondaryButton,
+                           {sideX, y + subBtnH + gap, margin + contentW, y + heroH}, {}, 0,
+                           L"Tepsiye Al", L""});
+
+    // 3. Koruma Modülleri Bölümü (2 Sütun x 3 Satır Düzenli Anahtar Listesi)
+    y += heroH + ui.S(18);
+    ui.rcModulesHeader = {margin, y, margin + contentW, y + ui.S(20)};
+    y += ui.S(26);
+
+    struct ModuleDef {
+        int id;
+        uint32_t bit;
+        const wchar_t* title;
+        const wchar_t* desc;
+    };
+    const ModuleDef mods[6] = {
+        {IDC_BTN_GDI,   mirage::FLAG_SPOOF_GDI,    L"GDI Ekran Yakalama",    L"BitBlt ve ekran görüntüsü çağrılarını maskeler"},
+        {IDC_BTN_DXGI,  mirage::FLAG_SPOOF_DXGI,   L"DXGI Masaüstü Çoğaltma", L"Desktop Duplication karelerini yönlendirir"},
+        {IDC_BTN_WIN,   mirage::FLAG_SPOOF_WINDOW, L"Pencere Başlığı Maskesi", L"Sorgulara yapılandırılan sahte başlığı döndürür"},
+        {IDC_BTN_INPUT, mirage::FLAG_SHIELD_INPUT, L"Girdi Kalkanı",          L"Uzaktan fare ve klavye müdahalelerini engeller"},
+        {IDC_BTN_CLONE, mirage::FLAG_LIVE_CLONE,   L"Canlı Pencere Klonu",    L"Seçilen arka plan penceresini hedefe yansıtır"},
+        {IDC_BTN_ARMOR, mirage::FLAG_STEALTH_CLOAK,L"Süreç Gizleme (Cloak)",  L"PEB ve NT süreç listesi görünürlüğünü gizler"}
+    };
+
+    const int modColGap = ui.S(10);
+    const int modRowGap = ui.S(8);
+    const int modW = (contentW - modColGap) / 2;
+    const int modH = ui.S(46);
+
+    for (int i = 0; i < 6; ++i) {
+        int row = i / 2;
+        int col = i % 2;
+        int x0 = margin + col * (modW + modColGap);
+        int x1 = (col == 1) ? (margin + contentW) : (x0 + modW);
+        int y0 = y + row * (modH + modRowGap);
+        ui.controls.push_back({mods[i].id, ControlKind::ModuleToggle,
+                               {x0, y0, x1, y0 + modH}, {}, mods[i].bit,
+                               mods[i].title, mods[i].desc});
+    }
+
+    // 4. Yapılandırma Bölümü (Hizalı Form Satırları)
+    y += modH * 3 + modRowGap * 2 + ui.S(16);
+    ui.rcConfigDivider = {margin, y, margin + contentW, y + 1};
+    y += ui.S(12);
+    ui.rcConfigHeader = {margin, y, margin + contentW, y + ui.S(20)};
+    y += ui.S(26);
+
+    const int labelColW = ui.S(112);
+    const int rowH = ui.S(28);
+    const int formRowGap = ui.S(8);
+    const int inputX = margin + labelColW;
+
+    // Satır 1: Sahte Pencere Başlığı + Uygula + BMP Seç
+    const int btnBmpW = ui.S(96);
+    const int btnApplyW = ui.S(84);
+    const int titleWellW = contentW - labelColW - btnApplyW - btnBmpW - gap * 2;
+
+    ui.rcLabelTitle = {margin, y, inputX - ui.S(8), y + rowH};
+    ui.rcTitleWell  = {inputX, y, inputX + titleWellW, y + rowH};
+    MoveWindow(ui.editTitle,
+               ui.rcTitleWell.left + ui.S(8),
+               ui.rcTitleWell.top + ui.S(5),
+               (std::max)(ui.S(60), static_cast<int>(ui.rcTitleWell.right - ui.rcTitleWell.left) - ui.S(16)),
+               rowH - ui.S(10), TRUE);
+
+    int applyX = inputX + titleWellW + gap;
+    ui.controls.push_back({IDC_BTN_SET_TITLE, ControlKind::SecondaryButton,
+                           {applyX, y, applyX + btnApplyW, y + rowH}, {}, 0,
+                           L"Uygula", L""});
+
+    int bmpX = applyX + btnApplyW + gap;
+    ui.controls.push_back({IDC_BTN_PICK_BMP, ControlKind::SecondaryButton,
+                           {bmpX, y, margin + contentW, y + rowH}, {}, 0,
+                           L"BMP Seç...", L""});
+
+    // Satır 2: Canlı Klon Hedef Penceresi + Yenile
+    y += rowH + formRowGap;
+    const int btnRefreshW = btnApplyW + btnBmpW + gap;
+    const int comboWellW = contentW - labelColW - btnRefreshW - gap;
+
+    ui.rcLabelClone = {margin, y, inputX - ui.S(8), y + rowH};
+    ui.rcComboWell  = {inputX, y, inputX + comboWellW, y + rowH};
+    MoveWindow(ui.comboWindows,
+               ui.rcComboWell.left + ui.S(2),
+               ui.rcComboWell.top + ui.S(2),
+               (std::max)(ui.S(80), static_cast<int>(ui.rcComboWell.right - ui.rcComboWell.left) - ui.S(4)),
+               ui.S(220), TRUE);
+
+    int refreshX = inputX + comboWellW + gap;
+    ui.controls.push_back({IDC_BTN_REFRESH_WND, ControlKind::SecondaryButton,
+                           {refreshX, y, margin + contentW, y + rowH}, {}, 0,
+                           L"Listeyi Yenile", L""});
+
+    // 5. Telemetri ve Etkinlik Günlüğü Bölümü
+    y += rowH + ui.S(16);
+    ui.rcTelemetryDivider = {margin, y, margin + contentW, y + 1};
+    y += ui.S(12);
+    ui.rcTelemetryHeader = {margin, y, margin + contentW, y + ui.S(20)};
+    y += ui.S(24);
+
+    const int stripH = ui.S(48);
+    ui.rcTelemetryStrip = {margin, y, margin + contentW, y + stripH};
+    y += stripH + ui.S(10);
+
+    const int logH = (std::max)(ui.S(96), h - y - margin);
+    ui.rcLogWell = {margin, y, margin + contentW, y + logH};
+    MoveWindow(ui.editLog,
+               ui.rcLogWell.left + ui.S(6),
+               ui.rcLogWell.top + ui.S(5),
+               (std::max)(ui.S(100), static_cast<int>(ui.rcLogWell.right - ui.rcLogWell.left) - ui.S(12)),
+               (std::max)(ui.S(40), static_cast<int>(ui.rcLogWell.bottom - ui.rcLogWell.top) - ui.S(10)),
+               TRUE);
+}
+
+// ============================================================================
+// Temiz GDI Çizim Yardımcıları ve Sahne Oluşturucu
+// ============================================================================
+void drawRoundSurface(HDC hdc, const RECT& rc, int radius, COLORREF fillClr, COLORREF borderClr) {
+    HBRUSH br = CreateSolidBrush(fillClr);
+    HPEN pen = CreatePen(PS_SOLID, 1, borderClr);
     HGDIOBJ oldBr = SelectObject(hdc, br);
     HGDIOBJ oldPen = SelectObject(hdc, pen);
-    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, rad, rad);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
     SelectObject(hdc, oldBr);
     SelectObject(hdc, oldPen);
     DeleteObject(br);
     DeleteObject(pen);
 }
 
-void drawButton(const MirageGui& ui, const DRAWITEMSTRUCT* dis) {
-    HDC hdc = dis->hDC;
-    RECT rc = dis->rcItem;
-    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+void drawHairline(HDC hdc, int x0, int y0, int x1, int y1, COLORREF clr) {
+    HPEN pen = CreatePen(PS_SOLID, 1, clr);
+    HGDIOBJ oldPen = SelectObject(hdc, pen);
+    MoveToEx(hdc, x0, y0, nullptr);
+    LineTo(hdc, x1, y1);
+    SelectObject(hdc, oldPen);
+    DeleteObject(pen);
+}
 
-    auto* shm = ui.bridge.data();
-    LONG flags = shm ? shm->activeFlags : 0;
+void drawToggleSwitch(HDC hdc, const RECT& rcTrack, bool isOn) {
+    int h = rcTrack.bottom - rcTrack.top;
+    COLORREF trackClr = isOn ? theme::ACCENT : theme::TRACK_OFF;
+    COLORREF borderClr = isOn ? theme::ACCENT : theme::BORDER_STRONG;
+    drawRoundSurface(hdc, rcTrack, h, trackClr, borderClr);
 
-    COLORREF fill = CLR_BTN_SEC;
-    COLORREF border = CLR_BORDER;
-    COLORREF txtClr = CLR_TEXT;
-    HFONT font = ui.fntBtnSm;
-    int rad = ui.S(8);
+    int pad = (std::max)(2, h / 6);
+    int knobSize = h - pad * 2;
+    int knobX = isOn ? (rcTrack.right - pad - knobSize) : (rcTrack.left + pad);
+    int knobY = rcTrack.top + pad;
 
-    auto styleToggle = [&](uint32_t bit, COLORREF activeClr = CLR_CYAN) {
-        bool on = (flags & bit) != 0;
-        border = on ? activeClr : CLR_BORDER;
-        txtClr = on ? activeClr : CLR_MUTED;
-    };
+    HBRUSH brKnob = CreateSolidBrush(theme::THUMB_COLOR);
+    HPEN penKnob = CreatePen(PS_SOLID, 1, theme::THUMB_COLOR);
+    HGDIOBJ oldBr = SelectObject(hdc, brKnob);
+    HGDIOBJ oldPen = SelectObject(hdc, penKnob);
+    Ellipse(hdc, knobX, knobY, knobX + knobSize, knobY + knobSize);
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPen);
+    DeleteObject(brKnob);
+    DeleteObject(penKnob);
+}
 
-    if (dis->CtlID == IDC_BTN_ILLUSION) {
-        font = ui.fntBtnMain;
-        rad = ui.S(12);
-        bool active = (flags & mirage::FLAG_ILLUSION_ACTIVE) != 0;
-        if (active) {
-            fill = pressed ? CLR_PURPLE_DN : CLR_PURPLE;
-            border = CLR_CYAN;
-        } else {
-            fill = pressed ? CLR_CYAN_DN : CLR_CYAN;
-            border = fill;
-            txtClr = RGB(11, 14, 20);
-        }
-    } else if (dis->CtlID == IDC_BTN_GDI) {
-        styleToggle(mirage::FLAG_SPOOF_GDI);
-    } else if (dis->CtlID == IDC_BTN_DXGI) {
-        styleToggle(mirage::FLAG_SPOOF_DXGI);
-    } else if (dis->CtlID == IDC_BTN_WIN) {
-        styleToggle(mirage::FLAG_SPOOF_WINDOW);
-    } else if (dis->CtlID == IDC_BTN_INPUT) {
-        styleToggle(mirage::FLAG_SHIELD_INPUT);
-    } else if (dis->CtlID == IDC_BTN_CLONE) {
-        styleToggle(mirage::FLAG_LIVE_CLONE);
-    } else if (dis->CtlID == IDC_BTN_ARMOR) {
-        styleToggle(mirage::FLAG_STEALTH_CLOAK, CLR_EMERALD);
-    } else if (pressed) {
-        fill = CLR_BTN_SEC_DN;
+void drawTitlebarGlyph(HDC hdc, int id, const RECT& rc, COLORREF clr, int scalePx) {
+    int cx = (rc.left + rc.right) / 2;
+    int cy = (rc.top + rc.bottom) / 2;
+    int r = (std::max)(4, scalePx);
+
+    HPEN pen = CreatePen(PS_SOLID, 1, clr);
+    HGDIOBJ oldPen = SelectObject(hdc, pen);
+
+    if (id == IDC_WIN_CLOSE) {
+        MoveToEx(hdc, cx - r, cy - r, nullptr);
+        LineTo(hdc, cx + r + 1, cy + r + 1);
+        MoveToEx(hdc, cx + r, cy - r, nullptr);
+        LineTo(hdc, cx - r - 1, cy + r + 1);
+    } else if (id == IDC_WIN_MIN) {
+        MoveToEx(hdc, cx - r, cy, nullptr);
+        LineTo(hdc, cx + r + 1, cy);
+    } else if (id == IDC_WIN_TRAY) {
+        // Tepsiye kucultme simgesi: alt cizgi + asagi ok
+        MoveToEx(hdc, cx - r, cy + r, nullptr);
+        LineTo(hdc, cx + r + 1, cy + r);
+        MoveToEx(hdc, cx, cy - r, nullptr);
+        LineTo(hdc, cx, cy + r - 2);
+        MoveToEx(hdc, cx - r + 1, cy, nullptr);
+        LineTo(hdc, cx, cy + r - 2);
+        LineTo(hdc, cx + r, cy - 1);
     }
 
-    FillRect(hdc, &rc, ui.brBg);
-    drawRoundedBox(hdc, rc, rad, fill, border);
+    SelectObject(hdc, oldPen);
+    DeleteObject(pen);
+}
 
-    wchar_t text[128]{};
-    GetWindowTextW(dis->hwndItem, text, 128);
+void drawBrandMark(HDC hdc, int x, int y, int size, bool active) {
+    RECT rcBox{x, y, x + size, y + size};
+    drawRoundSurface(hdc, rcBox, size / 3,
+                     active ? theme::ACCENT_SUBTLE : theme::BG_SURFACE,
+                     active ? theme::ACCENT_BORDER : theme::BORDER_STRONG);
+
+    int pad = size / 4;
+    int x0 = x + pad;
+    int x1 = x + size - pad - 1;
+    int xm = x + size / 2;
+    int y0 = y + pad + 1;
+    int y1 = y + size - pad - 1;
+    int ym = y + size / 2 + 1;
+
+    HPEN pen = CreatePen(PS_SOLID, 1, active ? theme::ACCENT : theme::TEXT_PRIMARY);
+    HGDIOBJ oldPen = SelectObject(hdc, pen);
+    MoveToEx(hdc, x0, y1, nullptr);
+    LineTo(hdc, x0, y0);
+    LineTo(hdc, xm, ym);
+    LineTo(hdc, x1, y0);
+    LineTo(hdc, x1, y1);
+    SelectObject(hdc, oldPen);
+    DeleteObject(pen);
+}
+
+void drawTextClipped(HDC hdc, HFONT font, const std::wstring& text, RECT rc, COLORREF clr, UINT fmt) {
+    if (text.empty() || rc.right <= rc.left || rc.bottom <= rc.top) return;
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, txtClr);
+    SetTextColor(hdc, clr);
     HGDIOBJ oldFont = SelectObject(hdc, font);
-    DrawTextW(hdc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, text.c_str(), static_cast<int>(text.size()), &rc, fmt | DT_END_ELLIPSIS);
     SelectObject(hdc, oldFont);
 }
 
-void layoutGui(MirageGui& ui, int w, int h) {
-    int pad = ui.S(18);
-    int innerW = std::max<int>(ui.S(380), w - pad * 2);
-
-    int mainBtnY = ui.S(80);
-    int mainBtnH = ui.S(46);
-    MoveWindow(ui.btnIllusion, pad, mainBtnY, innerW, mainBtnH, TRUE);
-
-    // 8 Modul Salteri yan yana
-    int modY = mainBtnY + mainBtnH + ui.S(74);
-    int modH = ui.S(30);
-    int gap = ui.S(5);
-    int btnW = (innerW - gap * 7) / 8;
-
-    HWND modBtns[8] = {
-        ui.btnInject, ui.btnGdi, ui.btnDxgi, ui.btnWin, ui.btnInput, ui.btnClone, ui.btnArmor, ui.btnTray
-    };
-    for (int i = 0; i < 8; ++i) {
-        int x = pad + i * (btnW + gap);
-        int curW = (i == 7) ? (innerW - i * (btnW + gap)) : btnW;
-        MoveWindow(modBtns[i], x, modY, curW, modH, TRUE);
-    }
-
-    int row1Y = modY + modH + ui.S(10);
-    int rowH = ui.S(26);
-    int bmpBtnW = ui.S(105);
-    int setBtnW = ui.S(95);
-    int editW = innerW - bmpBtnW - setBtnW - gap * 2;
-
-    MoveWindow(ui.editTitle,   pad,                            row1Y, editW,   rowH, TRUE);
-    MoveWindow(ui.btnSetTitle, pad + editW + gap,              row1Y, setBtnW, rowH, TRUE);
-    MoveWindow(ui.btnPickBmp,  pad + editW + setBtnW + gap * 2, row1Y, bmpBtnW, rowH, TRUE);
-
-    int row2Y = row1Y + rowH + ui.S(8);
-    int refBtnW = ui.S(105);
-    int comboW = innerW - refBtnW - gap;
-    MoveWindow(ui.comboWindows,  pad,                row2Y, comboW,  ui.S(180), TRUE);
-    MoveWindow(ui.btnRefreshWnd, pad + comboW + gap, row2Y, refBtnW, rowH,      TRUE);
-
-    int logY = row2Y + rowH + ui.S(24);
-    int logH = std::max<int>(ui.S(100), h - logY - pad);
-    MoveWindow(ui.editLog, pad, logY, innerW, logH, TRUE);
-}
-
-void paintGui(MirageGui& ui, HDC targetDc, int w, int h) {
+void paintScene(MirageGui& ui, HDC targetDc, int w, int h) {
     if (w <= 0 || h <= 0) return;
+    if (!ui.buffer.ensureSize(targetDc, w, h)) return;
 
-    HDC hdc = CreateCompatibleDC(targetDc);
-    HBITMAP hBmp = CreateCompatibleBitmap(targetDc, w, h);
-    HGDIOBJ oldBmp = SelectObject(hdc, hBmp);
+    HDC hdc = ui.buffer.memDc;
+    const auto* shm = ui.bridge.data();
+    const LONG flags = shm ? shm->activeFlags : 0;
+    const bool illusionOn = (flags & mirage::FLAG_ILLUSION_ACTIVE) != 0;
+    const int margin = ui.S(20);
+    const int radius = ui.S(6);
 
-    RECT full{0, 0, w, h};
-    FillRect(hdc, &full, ui.brBg);
+    // 1. Ana Grafit Zemin
+    RECT rcFull{0, 0, w, h};
+    HBRUSH brRoot = CreateSolidBrush(theme::BG_ROOT);
+    FillRect(hdc, &rcFull, brRoot);
+    DeleteObject(brRoot);
 
-    int pad = ui.S(18);
-    int innerW = w - pad * 2;
-    SetBkMode(hdc, TRANSPARENT);
+    // 2. Üst Başlık Çubuğu (Titlebar)
+    const int logoSize = ui.S(22);
+    const int logoY = (ui.titlebarHeight - logoSize) / 2;
+    drawBrandMark(hdc, margin, logoY, logoSize, illusionOn);
 
-    if (ui.hAppIcon) {
-        DrawIconEx(hdc, pad, ui.S(16), ui.hAppIcon, ui.S(42), ui.S(42), 0, nullptr, DI_NORMAL);
+    int curX = margin + logoSize + ui.S(10);
+    RECT rcName{curX, 0, curX + ui.S(62), ui.titlebarHeight};
+    drawTextClipped(hdc, ui.fntAppTitle, L"Mirage", rcName, theme::TEXT_PRIMARY,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    curX += ui.S(58);
+    RECT rcVer{curX, 0, curX + ui.S(44), ui.titlebarHeight};
+    drawTextClipped(hdc, ui.fntCaption, L"v3.1", rcVer, theme::TEXT_MUTED,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    // Sakin, göze batmayan durum göstergesi (Status Dot + Metin)
+    curX += ui.S(46);
+    int dotSize = ui.S(7);
+    int dotY = (ui.titlebarHeight - dotSize) / 2;
+    COLORREF dotClr = illusionOn ? theme::STATUS_ACTIVE : theme::TEXT_MUTED;
+    HBRUSH brDot = CreateSolidBrush(dotClr);
+    HPEN penDot = CreatePen(PS_SOLID, 1, dotClr);
+    HGDIOBJ oldBr = SelectObject(hdc, brDot);
+    HGDIOBJ oldPen = SelectObject(hdc, penDot);
+    Ellipse(hdc, curX, dotY, curX + dotSize, dotY + dotSize);
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPen);
+    DeleteObject(brDot);
+    DeleteObject(penDot);
+
+    curX += dotSize + ui.S(7);
+    RECT rcStatusTxt{curX, 0, w - ui.S(130), ui.titlebarHeight};
+    drawTextClipped(hdc, ui.fntCaption,
+                    illusionOn ? L"Koruma aktif" : L"Beklemede",
+                    rcStatusTxt,
+                    illusionOn ? theme::TEXT_PRIMARY : theme::TEXT_SECONDARY,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    drawHairline(hdc, 0, ui.titlebarHeight - 1, w, ui.titlebarHeight - 1, theme::BORDER_SUBTLE);
+
+    // 3. Koruma Modülleri Başlığı ve Gerçek Aktif Sayaç
+    int activeModCount = 0;
+    const uint32_t modBits[6] = {
+        mirage::FLAG_SPOOF_GDI, mirage::FLAG_SPOOF_DXGI, mirage::FLAG_SPOOF_WINDOW,
+        mirage::FLAG_SHIELD_INPUT, mirage::FLAG_LIVE_CLONE, mirage::FLAG_STEALTH_CLOAK
+    };
+    for (uint32_t b : modBits) {
+        if ((flags & b) != 0) ++activeModCount;
     }
 
-    int textLeft = pad + ui.S(50);
-    HGDIOBJ oldFont = SelectObject(hdc, ui.fntTitle);
-    SetTextColor(hdc, CLR_TEXT);
-    RECT rcTitle{textLeft, ui.S(14), textLeft + ui.S(420), ui.S(42)};
-    DrawTextW(hdc, L"JSU-MIRAGE v3.1 | GHOST ARMOR", -1, &rcTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    drawTextClipped(hdc, ui.fntSection, L"Koruma Modülleri", ui.rcModulesHeader,
+                    theme::TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    SelectObject(hdc, ui.fntSub);
-    SetTextColor(hdc, CLR_MUTED);
-    RECT rcSub{textLeft, ui.S(42), textLeft + ui.S(490), ui.S(62)};
-    DrawTextW(hdc, L"Inline Trampoline + PEB Unlink + NT Process Cloak | Ctrl+Alt+L / H", -1, &rcSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    wchar_t modCountBuf[32]{};
+    _snwprintf(modCountBuf, 31, L"%d / 6 etkin", activeModCount);
+    drawTextClipped(hdc, ui.fntCaption, modCountBuf, ui.rcModulesHeader,
+                    theme::TEXT_SECONDARY, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-    const auto* shm = ui.bridge.data();
-    bool illusionOn = shm && ((shm->activeFlags & mirage::FLAG_ILLUSION_ACTIVE) != 0);
+    // 4. Yapılandırma Bölümü Başlık ve Etiketleri
+    drawHairline(hdc, ui.rcConfigDivider.left, ui.rcConfigDivider.top,
+                 ui.rcConfigDivider.right, ui.rcConfigDivider.top, theme::BORDER_SUBTLE);
 
-    COLORREF badgeClr = illusionOn ? CLR_EMERALD : CLR_CYAN;
-    const wchar_t* badgeTxt = illusionOn ? L"GHOST ARMOR AKTIF" : L"HAZIR / GERCEK";
+    drawTextClipped(hdc, ui.fntSection, L"Yapılandırma", ui.rcConfigHeader,
+                    theme::TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    RECT rcBadge{w - pad - ui.S(160), ui.S(20), w - pad, ui.S(48)};
-    drawRoundedBox(hdc, rcBadge, ui.S(12), CLR_SURFACE, badgeClr);
-    SelectObject(hdc, ui.fntBtnSm);
-    SetTextColor(hdc, badgeClr);
-    DrawTextW(hdc, badgeTxt, -1, &rcBadge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    // Seçili BMP dosyası varsa sağ tarafta dosya adını göster (gerçek shared memory verisi)
+    if (shm && shm->decoyBmpPath[0] != L'\0') {
+        fs::path p(shm->decoyBmpPath);
+        std::wstring bmpInfo = L"Etkin BMP: " + p.filename().wstring();
+        RECT rcBmpInfo{ui.rcConfigHeader.left + ui.S(112), ui.rcConfigHeader.top,
+                       ui.rcConfigHeader.right, ui.rcConfigHeader.bottom};
+        drawTextClipped(hdc, ui.fntCaption, bmpInfo, rcBmpInfo,
+                        theme::TEXT_SECONDARY, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
 
-    int cardY = ui.S(136);
-    int cardH = ui.S(54);
-    int gap = ui.S(8);
-    int cardW = (innerW - gap * 3) / 4;
+    drawTextClipped(hdc, ui.fntBody, L"Sahte başlık", ui.rcLabelTitle,
+                    theme::TEXT_SECONDARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    drawTextClipped(hdc, ui.fntBody, L"Klon penceresi", ui.rcLabelClone,
+                    theme::TEXT_SECONDARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    LONG totalFrames   = shm ? (shm->gdiSpoofedFrames + shm->dxgiSpoofedFrames) : 0;
-    LONG shieldedTotal = shm ? (shm->maskedWindowQueries + shm->absorbedCommands) : 0;
-    struct StatCard { const wchar_t* lbl; std::wstring val; COLORREF clr; };
-    StatCard cards[4] = {
-        { L"Kancali Ajan",     std::to_wstring(shm ? shm->attachedPids : 0), CLR_CYAN },
-        { L"Sahte Kare (All)", std::to_wstring(totalFrames),                  CLR_PURPLE },
-        { L"Maske / Kalkan",   std::to_wstring(shieldedTotal),                CLR_TEXT },
-        { L"Hayalet Engeli",   std::to_wstring(shm ? shm->cloakedScans : 0), CLR_EMERALD }
+    HWND hFocus = GetFocus();
+    drawRoundSurface(hdc, ui.rcTitleWell, radius, theme::BG_WELL,
+                     (hFocus == ui.editTitle) ? theme::ACCENT : theme::BORDER_SUBTLE);
+    drawRoundSurface(hdc, ui.rcComboWell, radius, theme::BG_WELL,
+                     (hFocus == ui.comboWindows) ? theme::ACCENT : theme::BORDER_SUBTLE);
+
+    // 5. Telemetri ve Etkinlik Günlüğü Bölümü
+    drawHairline(hdc, ui.rcTelemetryDivider.left, ui.rcTelemetryDivider.top,
+                 ui.rcTelemetryDivider.right, ui.rcTelemetryDivider.top, theme::BORDER_SUBTLE);
+
+    drawTextClipped(hdc, ui.fntSection, L"Telemetri ve Etkinlik Günlüğü", ui.rcTelemetryHeader,
+                    theme::TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    drawTextClipped(hdc, ui.fntCaption, L"Paylaşılan bellek IPC (250 ms)", ui.rcTelemetryHeader,
+                    theme::TEXT_MUTED, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+    // Tek birleşik telemetri şeridi (4 gerçek sayaç)
+    drawRoundSurface(hdc, ui.rcTelemetryStrip, radius, theme::BG_SURFACE, theme::BORDER_SUBTLE);
+
+    const LONG totalFrames   = shm ? (shm->gdiSpoofedFrames + shm->dxgiSpoofedFrames) : 0;
+    const LONG blockedEvents = shm ? (shm->maskedWindowQueries + shm->absorbedCommands) : 0;
+    struct MetricCell {
+        const wchar_t* label;
+        std::wstring value;
+        bool highlight;
+    };
+    const MetricCell metrics[4] = {
+        {L"Kancalı süreç",     std::to_wstring(shm ? shm->attachedPids : 0), (shm && shm->attachedPids > 0)},
+        {L"Yönlendirilen kare",std::to_wstring(totalFrames),                  false},
+        {L"Engellenen sorgu",  std::to_wstring(blockedEvents),                false},
+        {L"Gizlenen tarama",   std::to_wstring(shm ? shm->cloakedScans : 0), false}
     };
 
+    const int stripW = ui.rcTelemetryStrip.right - ui.rcTelemetryStrip.left;
+    const int cellW = stripW / 4;
     for (int i = 0; i < 4; ++i) {
-        RECT rcCard{pad + i * (cardW + gap), cardY, pad + i * (cardW + gap) + cardW, cardY + cardH};
-        if (i == 3) rcCard.right = pad + innerW;
-        drawRoundedBox(hdc, rcCard, ui.S(10), CLR_SURFACE, CLR_BORDER);
+        int x0 = ui.rcTelemetryStrip.left + i * cellW;
+        int x1 = (i == 3) ? ui.rcTelemetryStrip.right : (x0 + cellW);
+        if (i > 0) {
+            drawHairline(hdc, x0, ui.rcTelemetryStrip.top + ui.S(8),
+                         x0, ui.rcTelemetryStrip.bottom - ui.S(8), theme::BORDER_SUBTLE);
+        }
 
-        RECT rcVal{rcCard.left + ui.S(10), rcCard.top + ui.S(4), rcCard.right - ui.S(10), rcCard.top + ui.S(31)};
-        SelectObject(hdc, ui.fntStat);
-        SetTextColor(hdc, cards[i].clr);
-        DrawTextW(hdc, cards[i].val.c_str(), -1, &rcVal, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT rcVal{x0 + ui.S(12), ui.rcTelemetryStrip.top + ui.S(5),
+                   x1 - ui.S(8),  ui.rcTelemetryStrip.top + ui.S(27)};
+        drawTextClipped(hdc, ui.fntMetricVal, metrics[i].value, rcVal,
+                        metrics[i].highlight ? theme::ACCENT : theme::TEXT_PRIMARY,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-        RECT rcLbl{rcCard.left + ui.S(10), rcCard.top + ui.S(31), rcCard.right - ui.S(10), rcCard.bottom - ui.S(4)};
-        SelectObject(hdc, ui.fntSub);
-        SetTextColor(hdc, CLR_MUTED);
-        DrawTextW(hdc, cards[i].lbl, -1, &rcLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        RECT rcLbl{x0 + ui.S(12), ui.rcTelemetryStrip.top + ui.S(26),
+                   x1 - ui.S(8),  ui.rcTelemetryStrip.bottom - ui.S(4)};
+        drawTextClipped(hdc, ui.fntCaption, metrics[i].label, rcLbl,
+                        theme::TEXT_SECONDARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
-    SelectObject(hdc, ui.fntSub);
-    SetTextColor(hdc, CLR_MUTED);
-    RECT rcLogLbl{pad, ui.S(312), pad + ui.S(410), ui.S(330)};
-    DrawTextW(hdc, L"CANLI CEKIRDEK TELEMETRISI (Inline Trampoline + PEB IPC v3)", -1, &rcLogLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    // Etkinlik günlüğü dış çerçevesi
+    drawRoundSurface(hdc, ui.rcLogWell, radius, theme::BG_WELL, theme::BORDER_SUBTLE);
 
-    BitBlt(targetDc, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
-    SelectObject(hdc, oldFont);
-    SelectObject(hdc, oldBmp);
-    DeleteObject(hBmp);
-    DeleteDC(hdc);
+    // 6. Etkileşimli Kontroller (Başlık Düğmeleri, Ana Kontrol Kartı, Modül Anahtarları, Eylem Düğmeleri)
+    for (const auto& ctl : ui.controls) {
+        const bool isHover   = (ui.hoveredId == ctl.id);
+        const bool isPress   = (ui.pressedId == ctl.id);
+        const bool isFocused = (ui.focusedId == ctl.id);
+        const bool isOn      = (ctl.flagBit != 0) && ((flags & ctl.flagBit) != 0);
+
+        if (ctl.kind == ControlKind::TitlebarButton) {
+            COLORREF bg = theme::BG_ROOT;
+            COLORREF fg = theme::TEXT_SECONDARY;
+            if (ctl.id == IDC_WIN_CLOSE && isHover) {
+                bg = theme::DANGER_HOVER;
+                fg = theme::TEXT_PRIMARY;
+            } else if (isPress) {
+                bg = theme::BG_PRESSED;
+                fg = theme::TEXT_PRIMARY;
+            } else if (isHover) {
+                bg = theme::BG_HOVER;
+                fg = theme::TEXT_PRIMARY;
+            }
+
+            HBRUSH brBtn = CreateSolidBrush(bg);
+            FillRect(hdc, &ctl.bounds, brBtn);
+            DeleteObject(brBtn);
+            drawTitlebarGlyph(hdc, ctl.id, ctl.bounds, fg, ui.S(4));
+        } else if (ctl.kind == ControlKind::HeroCardToggle) {
+            COLORREF cardBg = isOn ? theme::ACCENT_SUBTLE : theme::BG_SURFACE;
+            COLORREF cardBorder = isFocused ? theme::ACCENT
+                                : (isOn ? theme::ACCENT_BORDER
+                                : (isHover ? theme::BORDER_STRONG : theme::BORDER_SUBTLE));
+            drawRoundSurface(hdc, ctl.bounds, radius, cardBg, cardBorder);
+
+            int textRight = ctl.actionRect.left - ui.S(14);
+            RECT rcHeroTitle{ctl.bounds.left + ui.S(16), ctl.bounds.top + ui.S(11),
+                             textRight, ctl.bounds.top + ui.S(33)};
+            drawTextClipped(hdc, ui.fntHeroTitle,
+                            isOn ? L"Yanılsama Koruması Etkin" : L"Yanılsama Koruması Kapalı",
+                            rcHeroTitle, theme::TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            RECT rcHeroSub{ctl.bounds.left + ui.S(16), ctl.bounds.top + ui.S(33),
+                           textRight, ctl.bounds.bottom - ui.S(10)};
+            drawTextClipped(hdc, ui.fntCaption,
+                            isOn ? L"Hedef süreçlere sahte görüntü ve gizleme uygulanıyor (Ctrl+Alt+L)"
+                                 : L"Başlatmak için tıklayın veya Ctrl+Alt+L kısayolunu kullanın",
+                            rcHeroSub, theme::TEXT_SECONDARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            // Sağdaki birincil aksiyon düğmesi
+            COLORREF btnBg = isOn
+                ? (isPress ? theme::BG_PRESSED : (isHover ? theme::BG_HOVER : theme::BG_SURFACE))
+                : (isPress ? theme::ACCENT_PRESSED : (isHover ? theme::ACCENT_HOVER : theme::ACCENT));
+            COLORREF btnBdr = isOn ? theme::BORDER_STRONG : btnBg;
+            drawRoundSurface(hdc, ctl.actionRect, ui.S(5), btnBg, btnBdr);
+            drawTextClipped(hdc, ui.fntBodyBold,
+                            isOn ? L"Korumayı Durdur" : L"Korumayı Başlat",
+                            ctl.actionRect, theme::TEXT_PRIMARY,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else if (ctl.kind == ControlKind::ModuleToggle) {
+            COLORREF bg = isPress ? theme::BG_PRESSED : (isHover ? theme::BG_HOVER : theme::BG_SURFACE);
+            COLORREF bdr = isFocused ? theme::ACCENT
+                         : (isOn ? theme::ACCENT_BORDER : theme::BORDER_SUBTLE);
+            drawRoundSurface(hdc, ctl.bounds, radius, bg, bdr);
+
+            const int swW = ui.S(32);
+            const int swH = ui.S(18);
+            const int swX = ctl.bounds.right - ui.S(12) - swW;
+            const int swY = ctl.bounds.top + ((ctl.bounds.bottom - ctl.bounds.top) - swH) / 2;
+            RECT rcSwitch{swX, swY, swX + swW, swY + swH};
+
+            int textRight = swX - ui.S(10);
+            RECT rcTitle{ctl.bounds.left + ui.S(12), ctl.bounds.top + ui.S(6),
+                         textRight, ctl.bounds.top + ui.S(24)};
+            drawTextClipped(hdc, ui.fntBodyBold, ctl.label, rcTitle,
+                            isOn ? theme::TEXT_PRIMARY : theme::TEXT_SECONDARY,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            RECT rcDesc{ctl.bounds.left + ui.S(12), ctl.bounds.top + ui.S(23),
+                        textRight, ctl.bounds.bottom - ui.S(6)};
+            drawTextClipped(hdc, ui.fntCaption, ctl.description, rcDesc,
+                            theme::TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            drawToggleSwitch(hdc, rcSwitch, isOn);
+        } else {
+            // İkincil Eylem Düğmesi
+            COLORREF bg = isPress ? theme::BG_PRESSED : (isHover ? theme::BG_HOVER : theme::BG_SURFACE);
+            COLORREF bdr = isFocused ? theme::ACCENT : (isHover ? theme::BORDER_STRONG : theme::BORDER_SUBTLE);
+            drawRoundSurface(hdc, ctl.bounds, radius, bg, bdr);
+            drawTextClipped(hdc, ui.fntBody, ctl.label, ctl.bounds,
+                            isHover ? theme::TEXT_PRIMARY : theme::TEXT_SECONDARY,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    // 7. Çerçevesiz Pencere Dış Kenar Çizgisi
+    HPEN penFrame = CreatePen(PS_SOLID, 1, theme::BORDER_SUBTLE);
+    HGDIOBJ oldFramePen = SelectObject(hdc, penFrame);
+    HGDIOBJ oldFrameBr = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, 0, 0, w, h);
+    SelectObject(hdc, oldFramePen);
+    SelectObject(hdc, oldFrameBr);
+    DeleteObject(penFrame);
+
+    BitBlt(targetDc, 0, 0, w, h, ui.buffer.memDc, 0, 0, SRCCOPY);
 }
 
-void syncButtonsWithFlags(MirageGui& ui) {
-    auto* shm = ui.bridge.data();
-    LONG f = shm ? shm->activeFlags : 0;
-    bool active = (f & mirage::FLAG_ILLUSION_ACTIVE) != 0;
-
-    SetWindowTextW(ui.btnIllusion, active
-        ? L"GHOST ARMOR AKTIF (GERCEK EKRANA DONMEK ICIN TIKLA)"
-        : L"MIRAGE YANILSAMASINI BASLAT (GHOST ARMOR MODU)");
-    SetWindowTextW(ui.btnGdi,   (f & mirage::FLAG_SPOOF_GDI)     ? L"GDI: ON"    : L"GDI: OFF");
-    SetWindowTextW(ui.btnDxgi,  (f & mirage::FLAG_SPOOF_DXGI)    ? L"DXGI: ON"   : L"DXGI: OFF");
-    SetWindowTextW(ui.btnWin,   (f & mirage::FLAG_SPOOF_WINDOW)  ? L"Baslik: ON" : L"Baslik: OFF");
-    SetWindowTextW(ui.btnInput, (f & mirage::FLAG_SHIELD_INPUT)  ? L"Kalkan: ON" : L"Kalkan: OFF");
-    SetWindowTextW(ui.btnClone, (f & mirage::FLAG_LIVE_CLONE)    ? L"Klon: ON"   : L"Klon: OFF");
-    SetWindowTextW(ui.btnArmor, (f & mirage::FLAG_STEALTH_CLOAK) ? L"Zirh: ON"   : L"Zirh: OFF");
-    InvalidateRect(ui.hwnd, nullptr, FALSE);
+TelemetrySnapshot captureTelemetrySnapshot(const mirage::SharedBridge& bridge) {
+    TelemetrySnapshot snap{};
+    const auto* shm = bridge.data();
+    if (!shm) return snap;
+    snap.activeFlags   = shm->activeFlags;
+    snap.attachedPids  = shm->attachedPids;
+    snap.gdiFrames     = shm->gdiSpoofedFrames;
+    snap.dxgiFrames    = shm->dxgiSpoofedFrames;
+    snap.maskedQueries = shm->maskedWindowQueries;
+    snap.absorbedCmds  = shm->absorbedCommands;
+    snap.cloakedScans  = shm->cloakedScans;
+    snap.bmpPath       = shm->decoyBmpPath;
+    return snap;
 }
 
 void pollSharedLogs(MirageGui& ui) {
     auto* shm = ui.bridge.data();
     if (!shm) return;
 
+    bool hasNewLogs = false;
     LONG latest = shm->logWriteIndex;
     if (latest > ui.lastSeenLogSeq) {
-        LONG start = std::max<LONG>(ui.lastSeenLogSeq, latest - static_cast<LONG>(mirage::LOG_RING_CAPACITY));
+        LONG start = (std::max)(ui.lastSeenLogSeq, latest - static_cast<LONG>(mirage::LOG_RING_CAPACITY));
         for (LONG s = start; s < latest; ++s) {
             uint32_t slot = static_cast<uint32_t>(s) % mirage::LOG_RING_CAPACITY;
             if (shm->logRing[slot].seq == static_cast<uint32_t>(s + 1)) {
                 appendLog(ui.editLog, shm->logRing[slot].text);
+                hasNewLogs = true;
             }
         }
         ui.lastSeenLogSeq = latest;
     }
 
-    RECT clientRc{};
-    GetClientRect(ui.hwnd, &clientRc);
-    RECT rcStats{0, ui.S(132), clientRc.right, ui.S(195)};
-    InvalidateRect(ui.hwnd, &rcStats, FALSE);
+    TelemetrySnapshot cur = captureTelemetrySnapshot(ui.bridge);
+    if (hasNewLogs || cur != ui.lastSnapshot) {
+        ui.lastSnapshot = cur;
+        InvalidateRect(ui.hwnd, nullptr, FALSE);
+    }
 }
 
+int hitTestControls(const MirageGui& ui, POINT pt) {
+    for (const auto& ctl : ui.controls) {
+        if (PtInRect(&ctl.bounds, pt)) {
+            return ctl.id;
+        }
+    }
+    return 0;
+}
+
+void cycleKeyboardFocus(MirageGui& ui, bool reverse) {
+    std::vector<int> focusOrder;
+    focusOrder.reserve(ui.controls.size());
+    for (const auto& ctl : ui.controls) {
+        if (ctl.kind != ControlKind::TitlebarButton) {
+            focusOrder.push_back(ctl.id);
+        }
+    }
+    if (focusOrder.empty()) return;
+
+    auto it = std::find(focusOrder.begin(), focusOrder.end(), ui.focusedId);
+    if (it == focusOrder.end()) {
+        ui.focusedId = reverse ? focusOrder.back() : focusOrder.front();
+    } else if (reverse) {
+        ui.focusedId = (it == focusOrder.begin()) ? focusOrder.back() : *(it - 1);
+    } else {
+        ++it;
+        ui.focusedId = (it == focusOrder.end()) ? focusOrder.front() : *it;
+    }
+    SetFocus(ui.hwnd);
+    InvalidateRect(ui.hwnd, nullptr, FALSE);
+}
+
+// ============================================================================
+// Ana Pencere Mesaj Döngüsü (WndProc)
+// ============================================================================
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* ui = reinterpret_cast<MirageGui*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
@@ -1188,12 +1692,50 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
             return TRUE;
         }
+        case WM_NCCALCSIZE: {
+            if (wParam == TRUE) {
+                return 0;
+            }
+            break;
+        }
+        case WM_NCHITTEST: {
+            if (!ui) break;
+            POINT pt{
+                static_cast<int>(static_cast<short>(LOWORD(lParam))),
+                static_cast<int>(static_cast<short>(HIWORD(lParam)))
+            };
+            ScreenToClient(hwnd, &pt);
+
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            int border = ui->S(6);
+
+            bool onLeft   = pt.x < border;
+            bool onRight  = pt.x >= rc.right - border;
+            bool onTop    = pt.y < border;
+            bool onBottom = pt.y >= rc.bottom - border;
+
+            if (onTop && onLeft)     return HTTOPLEFT;
+            if (onTop && onRight)    return HTTOPRIGHT;
+            if (onBottom && onLeft)  return HTBOTTOMLEFT;
+            if (onBottom && onRight) return HTBOTTOMRIGHT;
+            if (onLeft)              return HTLEFT;
+            if (onRight)             return HTRIGHT;
+            if (onTop)               return HTTOP;
+            if (onBottom)            return HTBOTTOM;
+
+            if (pt.y < ui->titlebarHeight && hitTestControls(*ui, pt) == 0) {
+                return HTCAPTION;
+            }
+            return HTCLIENT;
+        }
         case WM_CREATE: {
             if (!ui) return -1;
             ui->hwnd = hwnd;
             ui->dpi = getWindowDpi(hwnd);
 
-            enableDarkTitleBar(hwnd);
+            configureNativeWindowChrome(hwnd);
+
             if (!RegisterHotKey(hwnd, HOTKEY_ILLUSION_ID, MOD_CONTROL | MOD_ALT, 'L')) {
                 ui->bridge.pushLog(L"UYARI", L"Ctrl+Alt+L kisayolu baska bir uygulama tarafindan kullaniliyor.");
             }
@@ -1201,36 +1743,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 ui->bridge.pushLog(L"UYARI", L"Ctrl+Alt+H kisayolu baska bir uygulama tarafindan kullaniliyor.");
             }
 
-            ui->brBg      = CreateSolidBrush(CLR_BG);
-            ui->brSurface = CreateSolidBrush(CLR_SURFACE);
-
-            ui->btnIllusion = CreateWindowExW(0, L"BUTTON", L"MIRAGE YANILSAMASINI BASLAT (GHOST ARMOR MODU)",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 40, hwnd, ctlId(IDC_BTN_ILLUSION), nullptr, nullptr);
-            ui->btnInject   = CreateWindowExW(0, L"BUTTON", L"Kancala",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_INJECT), nullptr, nullptr);
-            ui->btnGdi      = CreateWindowExW(0, L"BUTTON", L"GDI: ON",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_GDI), nullptr, nullptr);
-            ui->btnDxgi     = CreateWindowExW(0, L"BUTTON", L"DXGI: ON",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_DXGI), nullptr, nullptr);
-            ui->btnWin      = CreateWindowExW(0, L"BUTTON", L"Baslik: ON",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_WIN), nullptr, nullptr);
-            ui->btnInput    = CreateWindowExW(0, L"BUTTON", L"Kalkan: ON",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_INPUT), nullptr, nullptr);
-            ui->btnClone    = CreateWindowExW(0, L"BUTTON", L"Klon: OFF",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_CLONE), nullptr, nullptr);
-            ui->btnArmor    = CreateWindowExW(0, L"BUTTON", L"Zirh: ON",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_ARMOR), nullptr, nullptr);
-            ui->btnTray     = CreateWindowExW(0, L"BUTTON", L"Tepsi",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 30, hwnd, ctlId(IDC_BTN_TRAY), nullptr, nullptr);
+            ui->brWellBg = CreateSolidBrush(theme::BG_WELL);
 
             const wchar_t* defaultTitle = L"Visual Studio Code - Ders_Notlari.cpp";
             auto* shm = ui->bridge.data();
@@ -1240,26 +1753,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 mirage::safeCopyW(shm->fakeWindowTitle, 128, defaultTitle);
             }
 
-            ui->editTitle   = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", defaultTitle,
-                                              WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                              0, 0, 100, 26, hwnd, ctlId(IDC_EDIT_TITLE), nullptr, nullptr);
-            ui->btnSetTitle = CreateWindowExW(0, L"BUTTON", L"Baslik Yaz",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 26, hwnd, ctlId(IDC_BTN_SET_TITLE), nullptr, nullptr);
-            ui->btnPickBmp  = CreateWindowExW(0, L"BUTTON", L"BMP Sec...",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                              0, 0, 100, 26, hwnd, ctlId(IDC_BTN_PICK_BMP), nullptr, nullptr);
+            ui->editTitle = CreateWindowExW(0, L"EDIT", defaultTitle,
+                                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                            0, 0, 100, 24, hwnd, ctlId(IDC_EDIT_TITLE), nullptr, nullptr);
 
             ui->comboWindows = CreateWindowExW(0, L"COMBOBOX", L"",
-                                               WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                                               0, 0, 100, 160, hwnd, ctlId(IDC_COMBO_WINDOWS), nullptr, nullptr);
-            ui->btnRefreshWnd = CreateWindowExW(0, L"BUTTON", L"Pencere Yenile",
-                                                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-                                                0, 0, 100, 26, hwnd, ctlId(IDC_BTN_REFRESH_WND), nullptr, nullptr);
+                                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                               0, 0, 100, 180, hwnd, ctlId(IDC_COMBO_WINDOWS), nullptr, nullptr);
 
-            ui->editLog = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+            ui->editLog = CreateWindowExW(0, L"EDIT", L"",
                                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
                                           0, 0, 100, 100, hwnd, ctlId(IDC_EDIT_LOG), nullptr, nullptr);
+
+            applyDarkThemeToChildControl(ui->editTitle, L"DarkMode_Explorer");
+            applyDarkThemeToChildControl(ui->comboWindows, L"DarkMode_CFD");
+            applyDarkThemeToChildControl(ui->editLog, L"DarkMode_Explorer");
 
             createFontsForDpi(*ui);
             refreshWindowCombo(*ui);
@@ -1271,7 +1779,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             ui->nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             ui->nid.uCallbackMessage = WM_MIRAGE_TRAY;
             ui->nid.hIcon = ui->hAppIcon;
-            mirage::safeCopyW(ui->nid.szTip, 128, L"JSU-MIRAGE v3.1");
+            mirage::safeCopyW(ui->nid.szTip, 128, L"Mirage v3.1");
             ui->trayAdded = (Shell_NotifyIconW(NIM_ADD, &ui->nid) == TRUE);
 
             SetTimer(hwnd, TIMER_TELEMETRY_ID, 250, nullptr);
@@ -1280,16 +1788,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             RECT rc{};
             GetClientRect(hwnd, &rc);
             layoutGui(*ui, rc.right - rc.left, rc.bottom - rc.top);
-
-            // Paylasilan bellekteki mevcut bayraklari buton metinleriyle esle
-            syncButtonsWithFlags(*ui);
+            ui->lastSnapshot = captureTelemetrySnapshot(ui->bridge);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         case WM_GETMINMAXINFO: {
             if (ui) {
                 auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-                mmi->ptMinTrackSize.x = ui->S(620);
-                mmi->ptMinTrackSize.y = ui->S(480);
+                mmi->ptMinTrackSize.x = ui->S(660);
+                mmi->ptMinTrackSize.y = ui->S(540);
                 return 0;
             }
             break;
@@ -1309,7 +1816,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
                 layoutGui(*ui, rc.right - rc.left, rc.bottom - rc.top);
-                InvalidateRect(hwnd, nullptr, TRUE);
+                InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
             break;
@@ -1323,6 +1830,100 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (shm && (shm->activeFlags & mirage::FLAG_ILLUSION_ACTIVE) != 0) {
                     scanAndInjectTargets(*ui, true);
                 }
+            }
+            return 0;
+        }
+        case WM_KEYDOWN: {
+            if (!ui) break;
+            if (wParam == VK_TAB) {
+                bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                cycleKeyboardFocus(*ui, shift);
+                return 0;
+            }
+            if ((wParam == VK_SPACE || wParam == VK_RETURN) && ui->focusedId != 0) {
+                SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(ui->focusedId, BN_CLICKED), 0);
+                return 0;
+            }
+            break;
+        }
+        case WM_KILLFOCUS: {
+            if (ui && ui->focusedId != 0) {
+                ui->focusedId = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        }
+        case WM_MOUSEMOVE: {
+            if (!ui) break;
+            POINT pt{
+                static_cast<int>(static_cast<short>(LOWORD(lParam))),
+                static_cast<int>(static_cast<short>(HIWORD(lParam)))
+            };
+            int hit = hitTestControls(*ui, pt);
+            if (hit != ui->hoveredId) {
+                ui->hoveredId = hit;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT tme{};
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = hwnd;
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+        case WM_MOUSELEAVE: {
+            if (ui && (ui->hoveredId != 0 || ui->pressedId != 0)) {
+                ui->hoveredId = 0;
+                ui->pressedId = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        case WM_SETCURSOR: {
+            if (ui && LOWORD(lParam) == HTCLIENT && ui->hoveredId != 0) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        }
+        case WM_LBUTTONDOWN: {
+            if (!ui) break;
+            POINT pt{
+                static_cast<int>(static_cast<short>(LOWORD(lParam))),
+                static_cast<int>(static_cast<short>(HIWORD(lParam)))
+            };
+            int hit = hitTestControls(*ui, pt);
+            if (hit != 0) {
+                ui->pressedId = hit;
+                if (hit != IDC_WIN_TRAY && hit != IDC_WIN_MIN && hit != IDC_WIN_CLOSE) {
+                    ui->focusedId = hit;
+                }
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (ui->focusedId != 0) {
+                ui->focusedId = 0;
+                SetFocus(hwnd);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            if (!ui) break;
+            if (GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
+            POINT pt{
+                static_cast<int>(static_cast<short>(LOWORD(lParam))),
+                static_cast<int>(static_cast<short>(HIWORD(lParam)))
+            };
+            int hit = hitTestControls(*ui, pt);
+            int firedId = (ui->pressedId != 0 && ui->pressedId == hit) ? ui->pressedId : 0;
+            ui->pressedId = 0;
+            InvalidateRect(hwnd, nullptr, FALSE);
+
+            if (firedId != 0) {
+                SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(firedId, BN_CLICKED), 0);
             }
             return 0;
         }
@@ -1345,10 +1946,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
 
+            if ((id == IDC_EDIT_TITLE || id == IDC_COMBO_WINDOWS) &&
+                (code == EN_SETFOCUS || code == EN_KILLFOCUS || code == CBN_SETFOCUS || code == CBN_KILLFOCUS)) {
+                ui->focusedId = 0;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+
             auto toggleBit = [&](uint32_t bit) {
                 if (!shm) return;
                 atomicXorFlags(&shm->activeFlags, static_cast<LONG>(bit));
-                syncButtonsWithFlags(*ui);
+                InvalidateRect(hwnd, nullptr, FALSE);
             };
 
             if (id == IDC_BTN_ILLUSION || id == IDM_TRAY_TOGGLE) {
@@ -1391,6 +1999,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (GetOpenFileNameW(&ofn) && shm) {
                     mirage::safeCopyW(shm->decoyBmpPath, MAX_PATH, fileBuf);
                     ui->bridge.pushLog(L"VARLIK", L"Ozel BMP goruntusu secildi ve bellekte aktif edildi.");
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 }
             } else if (id == IDC_BTN_REFRESH_WND) {
                 refreshWindowCombo(*ui);
@@ -1401,7 +2010,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     if (sel <= 0 || static_cast<size_t>(sel - 1) >= ui->openWindows.size()) {
                         shm->cloneTargetHwnd = 0;
                         atomicAndFlags(&shm->activeFlags, ~static_cast<LONG>(mirage::FLAG_LIVE_CLONE));
-                        syncButtonsWithFlags(*ui);
+                        InvalidateRect(hwnd, nullptr, FALSE);
                         ui->bridge.pushLog(L"KLON", L"Canli pencere klonlama kapatildi.");
                     } else {
                         const auto& chosen = ui->openWindows[static_cast<size_t>(sel - 1)];
@@ -1411,16 +2020,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         } else {
                             shm->cloneTargetHwnd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(chosen.hwnd));
                             atomicOrFlags(&shm->activeFlags, static_cast<LONG>(mirage::FLAG_LIVE_CLONE));
-                            syncButtonsWithFlags(*ui);
+                            InvalidateRect(hwnd, nullptr, FALSE);
                             ui->bridge.pushLog(L"KLON", L"Canli klon hedefi secildi! Arka plandaki pencere yayinlaniyor.");
                         }
                     }
                 }
-            } else if (id == IDC_BTN_TRAY) {
+            } else if (id == IDC_BTN_TRAY || id == IDC_WIN_TRAY) {
                 ShowWindow(hwnd, SW_HIDE);
+            } else if (id == IDC_WIN_MIN) {
+                ShowWindow(hwnd, SW_MINIMIZE);
             } else if (id == IDM_TRAY_SHOW) {
                 showAndRestoreWindow(hwnd);
-            } else if (id == IDM_TRAY_EXIT) {
+            } else if (id == IDM_TRAY_EXIT || id == IDC_WIN_CLOSE) {
                 SendMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             return 0;
@@ -1433,10 +2044,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 POINT pt{};
                 GetCursorPos(&pt);
                 HMENU menu = CreatePopupMenu();
-                AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW,   L"Pencereyi Goster (Ctrl+Alt+H)");
-                AppendMenuW(menu, MF_STRING, IDM_TRAY_TOGGLE, L"Ghost Armor Ac/Kapat (Ctrl+Alt+L)");
+                AppendMenuW(menu, MF_STRING, IDM_TRAY_SHOW,   L"Pencereyi Göster (Ctrl+Alt+H)");
+                AppendMenuW(menu, MF_STRING, IDM_TRAY_TOGGLE, L"Korumayı Aç/Kapat (Ctrl+Alt+L)");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,   L"Guvenli Cikis");
+                AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT,   L"Güvenli Çıkış");
                 SetForegroundWindow(hwnd);
                 TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
                 DestroyMenu(menu);
@@ -1458,38 +2069,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc{};
             GetClientRect(hwnd, &rc);
-            paintGui(*ui, hdc, rc.right - rc.left, rc.bottom - rc.top);
+            paintScene(*ui, hdc, rc.right - rc.left, rc.bottom - rc.top);
             EndPaint(hwnd, &ps);
             return 0;
         }
-        case WM_DRAWITEM: {
-            if (ui) {
-                drawButton(*ui, reinterpret_cast<const DRAWITEMSTRUCT*>(lParam));
-                return TRUE;
-            }
-            break;
-        }
         case WM_CTLCOLORSTATIC:
-        case WM_CTLCOLOREDIT: {
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
             if (ui) {
-                HWND ctrl = reinterpret_cast<HWND>(lParam);
-                if (ctrl == ui->editLog || ctrl == ui->editTitle) {
-                    HDC hdc = reinterpret_cast<HDC>(wParam);
-                    SetTextColor(hdc, CLR_TEXT);
-                    SetBkColor(hdc, CLR_SURFACE);
-                    return reinterpret_cast<LRESULT>(ui->brSurface);
-                }
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                SetTextColor(hdc, theme::TEXT_PRIMARY);
+                SetBkColor(hdc, theme::BG_WELL);
+                return reinterpret_cast<LRESULT>(ui->brWellBg);
             }
             break;
         }
         case WM_CLOSE: {
-            // Tahliye sirasinda watchdog'un tekrar enjeksiyon yapmasini onle
             KillTimer(hwnd, TIMER_TELEMETRY_ID);
             KillTimer(hwnd, TIMER_WATCHDOG_ID);
             if (ui) {
                 if (ui->bridge.data()) {
                     InterlockedExchange(&ui->bridge.data()->activeFlags, 0);
-                    Sleep(100); // Aktif kancalarin guvenli cikisa gecmesi icin kisa bekleme
+                    Sleep(100);
                 }
                 ejectAllInjectedDlls(*ui);
             }
@@ -1507,9 +2108,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     ui->trayAdded = false;
                 }
                 ui->bridge.close();
-                if (ui->hAppIcon)  { DestroyIcon(ui->hAppIcon);   ui->hAppIcon  = nullptr; }
-                if (ui->brBg)      { DeleteObject(ui->brBg);      ui->brBg      = nullptr; }
-                if (ui->brSurface) { DeleteObject(ui->brSurface); ui->brSurface = nullptr; }
+                ui->buffer.destroy();
+                if (ui->hAppIcon) { DestroyIcon(ui->hAppIcon);  ui->hAppIcon = nullptr; }
+                if (ui->brWellBg) { DeleteObject(ui->brWellBg); ui->brWellBg = nullptr; }
                 destroyFonts(*ui);
             }
             PostQuitMessage(0);
@@ -1524,7 +2125,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdShow) {
     enableDpiAwareness();
 
-    // 1. Yonetici (UAC / runas) kontrolu - Mutex'ten once yapilmali
+    // Kilit 1: Yönetici (Admin / runas) Yetkisi Kontrolü
     if (!isRunningAsAdmin()) {
         DWORD elevErr = ERROR_SUCCESS;
         if (relaunchAsAdmin(lpCmdLine, elevErr)) {
@@ -1535,15 +2136,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
                    L"JSU-MIRAGE, SeDebugPrivilege ve SYSTEM surec erisimi icin Yonetici yetkisi gerektirir. (Hata=%lu)",
                    static_cast<unsigned long>(elevErr));
         errMsg[255] = L'\0';
-        MessageBoxW(nullptr, errMsg, L"JSU-MIRAGE Yetki Hatasi", MB_OK | MB_ICONWARNING);
+        MessageBoxW(nullptr, errMsg, L"Mirage Yetki Hatası", MB_OK | MB_ICONWARNING);
         return 1;
     }
 
-    // 2. Tek Ornek (Single-Instance) Mutex kontrolu
+    // Kilit 2: SYSTEM Seviyesi Süreç Erişimi için SeDebugPrivilege Alma
+    DWORD dbgErr = ERROR_SUCCESS;
+    bool dbgOk = enableDebugPrivilege(dbgErr);
+
+    // Kilit 3: Tek Örnek (Single-Instance) Mutex Kontrolü
     MutexGuard singleInstance{};
     singleInstance.handle = CreateMutexW(nullptr, TRUE, MIRAGE_MUTEX_NAME);
     if (!singleInstance.handle) {
-        MessageBoxW(nullptr, L"Tek ornek kilidi (Mutex) olusturulamadi.", L"JSU-MIRAGE Hata", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Tek ornek kilidi (Mutex) olusturulamadi.", L"Mirage Hata", MB_OK | MB_ICONERROR);
         return 1;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -1551,22 +2156,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         if (hExisting) {
             showAndRestoreWindow(hExisting);
         } else {
-            MessageBoxW(nullptr, L"JSU-MIRAGE zaten calisiyor.", L"JSU-MIRAGE", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(nullptr, L"Mirage zaten calisiyor.", L"Mirage", MB_OK | MB_ICONINFORMATION);
         }
         return 0;
     }
     singleInstance.owned = true;
 
-    DWORD dbgErr = ERROR_SUCCESS;
-    bool dbgOk = enableDebugPrivilege(dbgErr);
-
     MirageGui ui{};
     ui.baseDir = getExeDir();
-    ui.hAppIcon = createMiragePrismIcon(64);
+    ui.hAppIcon = createMirageAppIcon(64);
 
     if (!ui.bridge.openOrCreate(true)) {
         if (ui.hAppIcon) DestroyIcon(ui.hAppIcon);
-        MessageBoxW(nullptr, L"Shared Memory IPC olusturulamadi.", L"JSU-MIRAGE Hata", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Shared Memory IPC olusturulamadi.", L"Mirage Hata", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -1584,7 +2186,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         mirage::safeCopyW(ui.bridge.data()->decoyBmpPath, MAX_PATH, defaultBmp.c_str());
         ui.bridge.pushLog(L"VARLIK", L"Varsayilan assets\\decoy.bmp yuklendi.");
     } else {
-        ui.bridge.pushLog(L"HAZIR", L"JSU-MIRAGE v3.1 Ghost Armor hazir (Watchdog + Inline Hook + PEB Cloak).");
+        ui.bridge.pushLog(L"HAZIR", L"Mirage v3.1 hazir (Watchdog + Inline Hook + PEB Cloak).");
     }
 
     WNDCLASSEXW wc{};
@@ -1598,22 +2200,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     if (!RegisterClassExW(&wc)) {
         ui.bridge.close();
         if (ui.hAppIcon) DestroyIcon(ui.hAppIcon);
-        MessageBoxW(nullptr, L"Pencere sinifi kaydedilemedi.", L"JSU-MIRAGE Hata", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Pencere sinifi kaydedilemedi.", L"Mirage Hata", MB_OK | MB_ICONERROR);
         return 1;
     }
 
     int initDpi = getWindowDpi(nullptr);
-    int initW = MulDiv(750, initDpi, 96);
-    int initH = MulDiv(610, initDpi, 96);
+    int initW = MulDiv(740, initDpi, 96);
+    int initH = MulDiv(640, initDpi, 96);
 
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"JSU-MIRAGE v3.1 | GHOST ARMOR",
-                                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Mirage v3.1",
+                                WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
                                 CW_USEDEFAULT, CW_USEDEFAULT, initW, initH,
                                 nullptr, nullptr, hInstance, &ui);
     if (!hwnd) {
         ui.bridge.close();
         if (ui.hAppIcon) DestroyIcon(ui.hAppIcon);
-        MessageBoxW(nullptr, L"Ana pencere olusturulamadi.", L"JSU-MIRAGE Hata", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Ana pencere olusturulamadi.", L"Mirage Hata", MB_OK | MB_ICONERROR);
         return 1;
     }
 

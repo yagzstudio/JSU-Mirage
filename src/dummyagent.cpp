@@ -28,14 +28,17 @@
 constexpr UINT_PTR TIMER_CAPTURE_ID = 101;
 constexpr UINT_PTR TIMER_AUDIT_ID   = 102;
 constexpr UINT_PTR TIMER_UNLOCK_ID  = 103;
+constexpr UINT_PTR TIMER_ENUMWND_ID = 104;
 
-constexpr int IDC_BTN_MODE_GDI  = 3001;
-constexpr int IDC_BTN_MODE_DYN  = 3002;
-constexpr int IDC_BTN_MODE_DXGI = 3003;
-constexpr int IDC_BTN_LOCK_3S   = 3004;
-constexpr int IDC_BTN_CURSOR    = 3005;
-constexpr int IDC_BTN_AUDIT_NOW = 3006;
-constexpr int IDC_EDIT_EVENTLOG = 3007;
+constexpr int IDC_BTN_MODE_GDI   = 3001;
+constexpr int IDC_BTN_MODE_DYN   = 3002;
+constexpr int IDC_BTN_MODE_DXGI  = 3003;
+constexpr int IDC_BTN_LOCK_3S    = 3004;
+constexpr int IDC_BTN_CURSOR     = 3005;
+constexpr int IDC_BTN_AUDIT_NOW  = 3006;
+constexpr int IDC_EDIT_EVENTLOG  = 3007;
+constexpr int IDC_BTN_TITLE_MODE = 3008;
+constexpr int IDC_LIST_OPEN_WNDS = 3009;
 
 // Agresif Tutor Konsolu Renk Paleti (Koyu Kirmizi & Antrasit Alarm Temasi)
 constexpr COLORREF CLR_BG         = RGB(13, 15, 20);
@@ -264,9 +267,11 @@ struct AgentState {
     HWND btnDyn  = nullptr;
     HWND btnDxgi = nullptr;
     HWND btnLock = nullptr;
-    HWND btnCurs = nullptr;
-    HWND btnAud  = nullptr;
-    HWND editLog = nullptr;
+    HWND btnCurs      = nullptr;
+    HWND btnAud       = nullptr;
+    HWND btnTitleMode = nullptr;
+    HWND listOpenWnds = nullptr;
+    HWND editLog      = nullptr;
 
     HBRUSH brBg    = nullptr;
     HBRUSH brPanel = nullptr;
@@ -283,7 +288,13 @@ struct AgentState {
     std::wstring reportedWindowTitle = L"(Okunuyor...)";
     std::vector<std::wstring> detectedSuspiciousProcs;
     std::vector<std::wstring> detectedInjectedDlls;
+    std::vector<std::wstring> visibleWindowsSnapshot;
+    bool useWmGetText = false;
     bool inputLockedByAgent = false;
+    bool wtsLeakDetected = false;
+    bool nt57LeakDetected = false;
+    bool pebUnlinkClean = true;
+    size_t totalRunningProcs = 0;
     uint32_t capturedFrameCount = 0;
 
     int S(int px) const { return MulDiv(px, dpi, 96); }
@@ -308,36 +319,211 @@ void appendAgentLog(HWND edit, const std::wstring& msg) {
     SendMessageW(edit, EM_SCROLLCARET, 0, 0);
 }
 
-// Agresif Surec & Bellek Butunlugu Taramasi
+struct EnumWindowCollectCtx {
+    HWND selfHwnd;
+    bool useWmGetText;
+    std::vector<std::wstring>* outLines;
+};
+
+static std::wstring getProcessExeNameByPid(DWORD pid) {
+    if (pid == 0) return L"System";
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return L"?";
+
+    wchar_t pathBuf[MAX_PATH * 2]{};
+    DWORD pathLen = static_cast<DWORD>(sizeof(pathBuf) / sizeof(wchar_t));
+    using QueryFullProcessImageNameWFn = BOOL(WINAPI*)(HANDLE, DWORD, LPWSTR, PDWORD);
+    static QueryFullProcessImageNameWFn pQueryName = []() -> QueryFullProcessImageNameWFn {
+        HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+        return hK32 ? reinterpret_cast<QueryFullProcessImageNameWFn>(
+            GetProcAddress(hK32, "QueryFullProcessImageNameW")) : nullptr;
+    }();
+
+    std::wstring exe = L"?";
+    if (pQueryName && pQueryName(hProc, 0, pathBuf, &pathLen) && pathLen > 0) {
+        const wchar_t* fileName = pathBuf;
+        for (const wchar_t* p = pathBuf; *p != L'\0'; ++p) {
+            if (*p == L'\\' || *p == L'/') fileName = p + 1;
+        }
+        if (*fileName != L'\0') exe = fileName;
+    }
+    CloseHandle(hProc);
+    return exe;
+}
+
+static std::wstring readWindowTitleByMode(HWND hWnd, bool useWmGetText) {
+    wchar_t buf[256]{};
+    if (useWmGetText) {
+        DWORD_PTR res = 0;
+        SendMessageTimeoutW(hWnd, WM_GETTEXT, 256, reinterpret_cast<LPARAM>(buf),
+                            SMTO_ABORTIFHUNG, 50, &res);
+    } else {
+        GetWindowTextW(hWnd, buf, 256);
+    }
+    buf[255] = L'\0';
+    return std::wstring(buf);
+}
+
+BOOL CALLBACK EnumOpenWindowsAgentProc(HWND hWnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<EnumWindowCollectCtx*>(lParam);
+    if (!ctx || !ctx->outLines) return TRUE;
+    if (hWnd == ctx->selfHwnd) return TRUE;
+    if (!IsWindowVisible(hWnd)) return TRUE;
+
+    std::wstring title = readWindowTitleByMode(hWnd, ctx->useWmGetText);
+    if (title.empty()) return TRUE;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hWnd, &pid);
+    std::wstring exe = getProcessExeNameByPid(pid);
+    ctx->outLines->push_back(L"[" + exe + L"] " + title);
+    return TRUE;
+}
+
+void refreshOpenWindowsList(AgentState& st) {
+    if (!st.listOpenWnds) return;
+    std::vector<std::wstring> lines;
+    EnumWindowCollectCtx ctx{st.hwnd, st.useWmGetText, &lines};
+    EnumWindows(EnumOpenWindowsAgentProc, reinterpret_cast<LPARAM>(&ctx));
+
+    if (lines == st.visibleWindowsSnapshot) return;
+    st.visibleWindowsSnapshot = std::move(lines);
+
+    SendMessageW(st.listOpenWnds, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(st.listOpenWnds, LB_RESETCONTENT, 0, 0);
+    for (const auto& line : st.visibleWindowsSnapshot) {
+        SendMessageW(st.listOpenWnds, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+    }
+    SendMessageW(st.listOpenWnds, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(st.listOpenWnds, nullptr, FALSE);
+}
+
+// Agresif Surec & Bellek Butunlugu Taramasi (4 Bagimsiz Tarama Vektoru)
 void runSecurityAudit(AgentState& st, bool verboseLog) {
     st.detectedSuspiciousProcs.clear();
     st.detectedInjectedDlls.clear();
+    st.wtsLeakDetected = false;
+    st.nt57LeakDetected = false;
+    st.pebUnlinkClean = true;
+    st.totalRunningProcs = 0;
 
-    // 1. Sistemdeki "yasakli / analiz" araclari taramasi
     const std::vector<std::wstring> blacklist = {
         L"mirageui.exe", L"processhacker.exe", L"procexp64.exe",
         L"procexp.exe", L"cheatengine-x86_64.exe", L"x64dbg.exe", L"taskmgr.exe"
     };
 
+    auto isBlacklisted = [&](const wchar_t* name) -> bool {
+        if (!name || *name == L'\0') return false;
+        std::wstring lower = toLowerW(name);
+        for (const auto& bad : blacklist) {
+            if (lower.find(bad) != std::wstring::npos) return true;
+        }
+        return false;
+    };
+
+    // 1. Toolhelp32 (TH32CS_SNAPPROCESS)
     HANDLE hProcSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (hProcSnap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe{};
         pe.dwSize = sizeof(PROCESSENTRY32W);
         if (Process32FirstW(hProcSnap, &pe)) {
             do {
-                std::wstring exeLower = toLowerW(pe.szExeFile);
-                for (const auto& bad : blacklist) {
-                    if (exeLower.find(bad) != std::wstring::npos) {
-                        st.detectedSuspiciousProcs.push_back(pe.szExeFile);
-                        break;
-                    }
+                ++st.totalRunningProcs;
+                if (isBlacklisted(pe.szExeFile)) {
+                    st.detectedSuspiciousProcs.push_back(pe.szExeFile);
                 }
             } while (Process32NextW(hProcSnap, &pe));
         }
         CloseHandle(hProcSnap);
     }
 
-    // 2. Kendi bellegine enjekte edilmis yabanci DLL taramasi
+    // 2. Terminal Services (WTSEnumerateProcessesW - kalici yukleme, FreeLibrary yapilmaz)
+    struct AgentWtsProcessInfoW {
+        DWORD  SessionId;
+        DWORD  ProcessId;
+        LPWSTR pProcessName;
+        PSID   pUserSid;
+    };
+    using WtsEnumFn = BOOL(WINAPI*)(HANDLE, DWORD, DWORD, AgentWtsProcessInfoW**, DWORD*);
+    using WtsFreeFn = void(WINAPI*)(PVOID);
+    static HMODULE hWts = LoadLibraryW(L"wtsapi32.dll");
+    static WtsEnumFn pWtsEnum = hWts ? reinterpret_cast<WtsEnumFn>(GetProcAddress(hWts, "WTSEnumerateProcessesW")) : nullptr;
+    static WtsFreeFn pWtsFree = hWts ? reinterpret_cast<WtsFreeFn>(GetProcAddress(hWts, "WTSFreeMemory")) : nullptr;
+    if (pWtsEnum && pWtsFree) {
+        AgentWtsProcessInfoW* pInfo = nullptr;
+        DWORD count = 0;
+        if (pWtsEnum(nullptr /*WTS_CURRENT_SERVER_HANDLE*/, 0, 1, &pInfo, &count) && pInfo) {
+            for (DWORD i = 0; i < count; ++i) {
+                if (pInfo[i].ProcessId == 0 || pInfo[i].pProcessName == nullptr) continue;
+                if (isBlacklisted(pInfo[i].pProcessName)) {
+                    st.wtsLeakDetected = true;
+                    if (verboseLog) {
+                        appendAgentLog(st.editLog, L"[ALARM] WTS Sızıntısı tespit edildi: " +
+                                                   std::wstring(pInfo[i].pProcessName));
+                    }
+                }
+            }
+            pWtsFree(pInfo);
+        }
+    }
+
+    // 3. Genisletilmis NT Sorgusu (NtQuerySystemInformation Class 57 - SystemExtendedProcessInformation)
+    struct AgentNtUnicodeStr {
+        USHORT Length;
+        USHORT MaximumLength;
+        PWSTR  Buffer;
+    };
+    struct AgentSysProcInfo {
+        ULONG             NextEntryOffset;
+        ULONG             NumberOfThreads;
+        LARGE_INTEGER     WorkingSetPrivateSize;
+        ULONG             HardFaultCount;
+        ULONG             NumberOfThreadsHighWatermark;
+        ULONGLONG         CycleTime;
+        LARGE_INTEGER     CreateTime;
+        LARGE_INTEGER     UserTime;
+        LARGE_INTEGER     KernelTime;
+        AgentNtUnicodeStr ImageName;
+    };
+    using NtQuerySysInfoFn = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
+    if (hNtdll) {
+        auto pNtQuery = reinterpret_cast<NtQuerySysInfoFn>(GetProcAddress(hNtdll, "NtQuerySystemInformation"));
+        if (pNtQuery) {
+            ULONG bufSize = 256 * 1024;
+            std::vector<uint8_t> buf(bufSize);
+            ULONG retLen = 0;
+            LONG status = pNtQuery(57, buf.data(), bufSize, &retLen);
+            if (status == static_cast<LONG>(0xC0000004L) /*STATUS_INFO_LENGTH_MISMATCH*/ && retLen > bufSize) {
+                buf.resize(retLen + 65536);
+                status = pNtQuery(57, buf.data(), static_cast<ULONG>(buf.size()), &retLen);
+            }
+            if (status >= 0) {
+                const uint8_t* bufStart = buf.data();
+                const uint8_t* bufEnd   = buf.data() + buf.size();
+                size_t offset = 0;
+                while (offset + sizeof(AgentSysProcInfo) <= buf.size()) {
+                    const auto* curr = reinterpret_cast<const AgentSysProcInfo*>(bufStart + offset);
+                    const auto* namePtr = reinterpret_cast<const uint8_t*>(curr->ImageName.Buffer);
+                    if (namePtr != nullptr && curr->ImageName.Length > 0 &&
+                        namePtr >= bufStart &&
+                        namePtr + curr->ImageName.Length <= bufEnd) {
+                        size_t chars = curr->ImageName.Length / sizeof(wchar_t);
+                        if (chars > 0 && chars < 260) {
+                            std::wstring procName(curr->ImageName.Buffer, chars);
+                            if (isBlacklisted(procName.c_str())) {
+                                st.nt57LeakDetected = true;
+                            }
+                        }
+                    }
+                    if (curr->NextEntryOffset == 0 || curr->NextEntryOffset > buf.size() - offset) break;
+                    offset += curr->NextEntryOffset;
+                }
+            }
+        }
+    }
+
+    // 4. Cift Katmanli Modul & PEB Unlink Kontrolu
     HANDLE hModSnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
     if (hModSnap != INVALID_HANDLE_VALUE) {
         MODULEENTRY32W me{};
@@ -352,13 +538,22 @@ void runSecurityAudit(AgentState& st, bool verboseLog) {
         }
         CloseHandle(hModSnap);
     }
+    if (GetModuleHandleW(L"MirageHook64.dll") != nullptr ||
+        GetModuleHandleW(L"MirageHook32.dll") != nullptr ||
+        !st.detectedInjectedDlls.empty()) {
+        st.pebUnlinkClean = false;
+    }
 
     if (verboseLog) {
-        if (!st.detectedInjectedDlls.empty() || !st.detectedSuspiciousProcs.empty()) {
-            appendAgentLog(st.editLog, L"[ALARM] Bütünlük taramasında şüpheli aktivite/DLL tespit edildi!");
-        } else {
-            appendAgentLog(st.editLog, L"[TEMİZ] Süreç ve bellek bütünlüğü normal görünüyor.");
-        }
+        wchar_t summary[160]{};
+        wsprintfW(summary, L"[DENETİM] Toplam Süreç: %u | WTS: %s | NT57: %s",
+                  static_cast<unsigned>(st.totalRunningProcs),
+                  st.wtsLeakDetected ? L"SIZINTI" : L"TEMİZ",
+                  st.nt57LeakDetected ? L"SIZINTI" : L"TEMİZ");
+        appendAgentLog(st.editLog, summary);
+        appendAgentLog(st.editLog, st.pebUnlinkClean
+            ? L"PEB & Modül Taraması: TEMİZ (Unlink Başarılı)"
+            : L"[ALARM] PEB/Modül Taraması: MirageHook tespit edildi!");
     }
 }
 
@@ -408,11 +603,11 @@ void drawAgentButton(const AgentState& st, const DRAWITEMSTRUCT* dis) {
 
 void layoutAgent(AgentState& st, int w, int h) {
     int pad = st.S(16);
-    int rightW = st.S(310);
+    int rightW = st.S(360);
     int rightX = std::max(pad + st.S(320), w - pad - rightW);
 
     int y = st.S(64);
-    int btnH = st.S(28);
+    int btnH = st.S(26);
     int gap = st.S(6);
     int modeW = (rightW - gap * 2) / 3;
 
@@ -422,18 +617,24 @@ void layoutAgent(AgentState& st, int w, int h) {
     MoveWindow(st.btnDxgi, rightX + (modeW + gap)*2, y, rightW - (modeW + gap)*2, btnH, TRUE);
 
     // 2 Agresif Mudahale Butonu
-    y += btnH + st.S(8);
+    y += btnH + st.S(6);
     int actW = (rightW - gap) / 2;
     MoveWindow(st.btnLock, rightX,            y, actW, btnH, TRUE);
     MoveWindow(st.btnCurs, rightX + actW + gap, y, rightW - actW - gap, btnH, TRUE);
 
-    // 1 Butunluk Taramasi Butonu
-    y += btnH + st.S(8);
-    MoveWindow(st.btnAud, rightX, y, rightW, btnH, TRUE);
+    // 1 Butunluk Taramasi + 1 Baslik Okuma Modu Butonu
+    y += btnH + st.S(6);
+    MoveWindow(st.btnAud,       rightX,            y, actW, btnH, TRUE);
+    MoveWindow(st.btnTitleMode, rightX + actW + gap, y, rightW - actW - gap, btnH, TRUE);
+
+    // Acik Pencereler (EnumWindows) Listesi
+    int wndListY = st.S(314);
+    int wndListH = st.S(120);
+    MoveWindow(st.listOpenWnds, rightX, wndListY, rightW, wndListH, TRUE);
 
     // Alt Sag: Canli Olay Gunlugu
-    int logY = st.S(325);
-    int logH = std::max(st.S(100), h - logY - pad);
+    int logY = wndListY + wndListH + st.S(22);
+    int logH = std::max(st.S(80), h - logY - pad);
     MoveWindow(st.editLog, rightX, logY, rightW, logH, TRUE);
 }
 
@@ -448,7 +649,7 @@ void paintAgent(AgentState& st, HDC targetDc, int w, int h) {
     FillRect(hdc, &full, st.brBg);
 
     int pad = st.S(16);
-    int rightW = st.S(310);
+    int rightW = st.S(360);
     int rightX = std::max(pad + st.S(320), w - pad - rightW);
     int previewW = rightX - pad * 2;
     int previewH = h - pad - st.S(64);
@@ -458,8 +659,8 @@ void paintAgent(AgentState& st, HDC targetDc, int w, int h) {
     // Ust Baslik Seridi
     HGDIOBJ oldF = SelectObject(hdc, st.fntTitle);
     SetTextColor(hdc, CLR_ALERT);
-    RECT rcTitle{pad, st.S(12), pad + st.S(520), st.S(38)};
-    DrawTextW(hdc, L"NETSUPPORT TUTOR SIMULATOR v2.0 (AGRESİF AJAN)", -1, &rcTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rcTitle{pad, st.S(12), pad + st.S(680), st.S(38)};
+    DrawTextW(hdc, L"NETSUPPORT TUTOR SIMULATOR v3.1 (FULL-STACK TEST BENCH)", -1, &rcTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdc, st.fntSub);
     SetTextColor(hdc, CLR_MUTED);
@@ -517,8 +718,9 @@ void paintAgent(AgentState& st, HDC targetDc, int w, int h) {
     DrawTextW(hdc, modeLabel, -1, &rcPrevHdr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // Sag Orta Panel: Hocanin Telemetri & Tehdit Raporu
-    RECT rcReport{rightX, st.S(172), rightX + rightW, st.S(302)};
-    bool compromised = (!st.detectedInjectedDlls.empty() || !st.detectedSuspiciousProcs.empty());
+    RECT rcReport{rightX, st.S(162), rightX + rightW, st.S(292)};
+    bool compromised = (!st.pebUnlinkClean || !st.detectedSuspiciousProcs.empty() ||
+                        st.wtsLeakDetected || st.nt57LeakDetected);
     drawBox(hdc, rcReport, st.S(8), CLR_PANEL, compromised ? CLR_ALERT : CLR_SAFE);
 
     int ry = rcReport.top + st.S(8);
@@ -560,7 +762,11 @@ void paintAgent(AgentState& st, HDC targetDc, int w, int h) {
     RECT r5{rx, ry, rx + rw, ry + st.S(18)};
     DrawTextW(hdc, st.inputLockedByAgent ? L"Kilit Durumu: ÖĞRENCİ EKRANI KİLİTLİ (3sn)" : L"Kilit Durumu: Serbest", -1, &r5, DT_LEFT | DT_SINGLELINE);
 
-    RECT rcLogLbl{rightX, st.S(306), rightX + rightW, st.S(322)};
+    RECT rcWndLbl{rightX, st.S(296), rightX + rightW, st.S(312)};
+    SetTextColor(hdc, CLR_MUTED);
+    DrawTextW(hdc, L"ÖĞRETMENİN GÖRDÜĞÜ AÇIK PENCERELER (EnumWindows)", -1, &rcWndLbl, DT_LEFT | DT_SINGLELINE);
+
+    RECT rcLogLbl{rightX, st.S(438), rightX + rightW, st.S(454)};
     SetTextColor(hdc, CLR_MUTED);
     DrawTextW(hdc, L"AJAN MÜDAHALE & TELEMETRİ KAYITLARI", -1, &rcLogLbl, DT_LEFT | DT_SINGLELINE);
 
@@ -599,7 +805,13 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             st->btnDxgi = CreateWindowExW(0, L"BUTTON", L"DXGI HW", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_MODE_DXGI), nullptr, nullptr);
             st->btnLock = CreateWindowExW(0, L"BUTTON", L"3sn Ekran Kilitle", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_LOCK_3S), nullptr, nullptr);
             st->btnCurs = CreateWindowExW(0, L"BUTTON", L"Fareye Müdahale Et", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_CURSOR), nullptr, nullptr);
-            st->btnAud  = CreateWindowExW(0, L"BUTTON", L"Anti-Tamper & DLL Taraması Yap", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_AUDIT_NOW), nullptr, nullptr);
+            st->btnAud  = CreateWindowExW(0, L"BUTTON", L"Anti-Tamper Taraması", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_AUDIT_NOW), nullptr, nullptr);
+            st->btnTitleMode = CreateWindowExW(0, L"BUTTON", L"Başlık: GetWindowText", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_BTN_TITLE_MODE), nullptr, nullptr);
+
+            st->listOpenWnds = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
+                                               WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
+                                               0,0,10,10, hwnd, reinterpret_cast<HMENU>(IDC_LIST_OPEN_WNDS), nullptr, nullptr);
+            SendMessageW(st->listOpenWnds, WM_SETFONT, reinterpret_cast<WPARAM>(st->fntLog), TRUE);
 
             st->editLog = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
@@ -608,9 +820,11 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
             SetTimer(hwnd, TIMER_CAPTURE_ID, 120, nullptr); // ~8.3 FPS canli izleme
             SetTimer(hwnd, TIMER_AUDIT_ID,   2000, nullptr); // 2 sn'de bir anti-tamper taramasi
+            SetTimer(hwnd, TIMER_ENUMWND_ID, 500, nullptr); // 500 ms'de bir EnumWindows denetimi
 
             runSecurityAudit(*st, false);
-            appendAgentLog(st->editLog, L"NetSupport Simulator başlatıldı. Öğrenci izleniyor...");
+            refreshOpenWindowsList(*st);
+            appendAgentLog(st->editLog, L"NetSupport Simulator v3.1 başlatıldı. Öğrenci izleniyor...");
 
             RECT rc{};
             GetClientRect(hwnd, &rc);
@@ -622,12 +836,12 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (wParam == TIMER_CAPTURE_ID) {
                 HWND fg = GetForegroundWindow();
                 if (fg) {
-                    wchar_t wtitle[256]{};
-                    // DIKKAT: GetWindowTextW cagrisi -> MirageHook aktifse sahte baslik doner!
-                    GetWindowTextW(fg, wtitle, 256);
-                    st->reportedWindowTitle = (wtitle[0] != L'\0') ? wtitle : L"(Başlıksız Pencere)";
+                    std::wstring t = readWindowTitleByMode(fg, st->useWmGetText);
+                    st->reportedWindowTitle = !t.empty() ? t : L"(Başlıksız Pencere)";
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (wParam == TIMER_ENUMWND_ID) {
+                refreshOpenWindowsList(*st);
             } else if (wParam == TIMER_AUDIT_ID) {
                 runSecurityAudit(*st, false);
             } else if (wParam == TIMER_UNLOCK_ID) {
@@ -678,6 +892,16 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             } else if (id == IDC_BTN_AUDIT_NOW) {
                 runSecurityAudit(*st, true);
                 InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (id == IDC_BTN_TITLE_MODE) {
+                st->useWmGetText = !st->useWmGetText;
+                SetWindowTextW(st->btnTitleMode, st->useWmGetText
+                    ? L"Başlık: WM_GETTEXT"
+                    : L"Başlık: GetWindowText");
+                appendAgentLog(st->editLog, st->useWmGetText
+                    ? L"Başlık Okuma Modu: WM_GETTEXT (SendMessageTimeoutW)"
+                    : L"Başlık Okuma Modu: GetWindowTextW");
+                refreshOpenWindowsList(*st);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -708,8 +932,10 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             break;
         }
         case WM_CTLCOLORSTATIC:
-        case WM_CTLCOLOREDIT: {
-            if (st && reinterpret_cast<HWND>(lParam) == st->editLog) {
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            if (st && (reinterpret_cast<HWND>(lParam) == st->editLog ||
+                       reinterpret_cast<HWND>(lParam) == st->listOpenWnds)) {
                 HDC hdc = reinterpret_cast<HDC>(wParam);
                 SetTextColor(hdc, CLR_TEXT);
                 SetBkColor(hdc, CLR_PANEL);
@@ -721,15 +947,20 @@ LRESULT CALLBACK AgentWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             KillTimer(hwnd, TIMER_CAPTURE_ID);
             KillTimer(hwnd, TIMER_AUDIT_ID);
             KillTimer(hwnd, TIMER_UNLOCK_ID);
+            KillTimer(hwnd, TIMER_ENUMWND_ID);
             BlockInput(FALSE);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if (st) {
                 st->dxgi.shutdown();
-                if (st->brBg) DeleteObject(st->brBg);
-                if (st->brPanel) DeleteObject(st->brPanel);
-                if (st->fntTitle) DeleteObject(st->fntTitle);
-                if (st->fntSub) DeleteObject(st->fntSub);
-                if (st->fntBtn) DeleteObject(st->fntBtn);
-                if (st->fntLog) DeleteObject(st->fntLog);
+                if (st->brBg)     { DeleteObject(st->brBg);     st->brBg = nullptr; }
+                if (st->brPanel)  { DeleteObject(st->brPanel);  st->brPanel = nullptr; }
+                if (st->fntTitle) { DeleteObject(st->fntTitle); st->fntTitle = nullptr; }
+                if (st->fntSub)   { DeleteObject(st->fntSub);   st->fntSub = nullptr; }
+                if (st->fntBtn)   { DeleteObject(st->fntBtn);   st->fntBtn = nullptr; }
+                if (st->fntLog)   { DeleteObject(st->fntLog);   st->fntLog = nullptr; }
+                st->hwnd = nullptr;
+                st->editLog = nullptr;
+                st->listOpenWnds = nullptr;
             }
             PostQuitMessage(0);
             return 0;
@@ -752,9 +983,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpszClassName = L"JSU_AGGRESSIVE_AGENT_V2";
     RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"NetSupport Tutor Console (DummyAgent v2.0)",
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"NetSupport Tutor Console (DummyAgent v3.1)",
                                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 920, 560,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 1040, 640,
                                 nullptr, nullptr, hInstance, &st);
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
